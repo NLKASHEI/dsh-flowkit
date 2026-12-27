@@ -1,4 +1,5 @@
 import { hash } from 'node:crypto'
+import { summarizeTestReport } from './test-report.mjs'
 
 // Retain the host's result value, child dispatches and audit trail. The only
 // projection changed here is the accepted outer run_code display content.
@@ -7,10 +8,25 @@ const readOnly = new Set(['read','grep','glob','ops_stat','ops_inspect_local_fil
 const cap = 8000
 const empty = () => ({count:0, before:0, after:0, saved:0})
 
-function safeChild(name, result) {
-  return readOnly.has(name) && !result.isError && !result.error &&
+function plainChild(name, result) {
+  return !result.isError && !result.error &&
     (!name.startsWith('ops_') || result.value?.status === 'completed') &&
     !result.additionalContexts?.length && result.content?.every(b => b.type === 'text')
+}
+
+// A mixed program may also write files. Only consider the exact, unmodified
+// stdout of a single completed test run, never summarize the wrapper itself.
+function testOutput(exec, value, content) {
+  if (!['pwsh','bash'].includes(exec.name) || value?.kind!=='foreground' ||
+      value.exitCode!==1 || value.timedOut || value.aborted || value.signal || value.error ||
+      value.sandbox?.denied || value.sandbox?.runnerFailed || value.sandbox?.enforcement==='partial' ||
+      value.stderr?.text!=='' || value.stderr.truncated || value.stdout?.truncated ||
+      value.stdout?.spillPath || value.stderr.spillPath) return false
+  const cmd=exec.arguments?.command, stdout=value.stdout?.text
+  if (typeof cmd!=='string' || !/^node(?:\.exe)?[ \t]+--test(?:[ \t]|$)/.test(cmd.trim()) ||
+      /[\r\n;&|<>]/.test(cmd) || typeof stdout!=='string' || stdout.length<=cap || stdout.length>2_000_000 ||
+      content?.length!==1 || content[0].text!==stdout+(stdout.endsWith('\n')?'':'\n')+'[exit code: 1]') return false
+  return {length:stdout.length,hash:digest(stdout)}
 }
 
 function eligible(exec, result, decision) {
@@ -110,12 +126,23 @@ function grouped(text, docs) {
 
 // The native read tool numbers physical lines and caps individual lines at
 // 2,000 characters. Do not hide a line a subsequent read could not recover.
-export function planPreview(text, docs) {
+export function planPreview(text, docs, report) {
   if (typeof text !== 'string' || text.length <= cap || text.length > 2_000_000 ||
       !text.isWellFormed() || text.includes('\0') || text.includes('Full formatted result stored at:')) return
   // A stringified object must not turn into syntactically invalid JSON.
   if (/^\s*[\[{]/.test(text)) {
     try { JSON.parse(text); return } catch { /* ordinary log or numbered lines */ }
+  }
+  if (report) {
+    const end=text.search(/^[✔✖] /m)
+    if (end<0) return
+    const start=end+report.length
+    const stdout=text.slice(end,start)
+    if (stdout.length!==report.length || digest(stdout)!==report.hash ||
+        (!stdout.endsWith('\n') && start<text.length && text[start]!=='\n')) return
+    const summary=summarizeTestReport(stdout.endsWith('\n')?stdout:stdout+'\n')
+    if (summary) return recovery(text,end,start,{summary})
+    return
   }
   let group
   if (docs?.length >= 2 && docs.length <= 32 && new Set(docs.map(d=>d.id)).size === docs.length) {
@@ -128,6 +155,10 @@ export function planPreview(text, docs) {
   const end = group?.end ?? text.lastIndexOf('\n', edge - 1) + 1
   const start = group?.start ?? text.indexOf('\n', text.length - edge - 1) + 1
   if ((!group && (!end || start===text.length)) || end >= start) return
+  return recovery(text,end,start,group)
+}
+
+function recovery(text,end,start,group) {
   let lines = 0, first = 0, last = 0, longest = 0
   for (let pos = 0; pos < text.length;) {
     const lf = text.indexOf('\n', pos)
@@ -158,12 +189,13 @@ async function preview(ctx, exec, text, range) {
       !saved.retrievalHint || exec.signal?.aborted) return
   const {end,start,lines,first,last,limit} = range
   const args = JSON.stringify({file_path:saved.locator, offset:first, limit})
-  const notice = '[只读回传预览，共 '+lines+' 行。省略原回传第 '+first+'–'+last+' 行（'+(start-end)+
+  const label = range.summary ? '[测试报告摘要，退出码 1，保留失败项与统计，完整堆栈见原文。' : '[只读回传预览，'
+  const notice = label+'共 '+lines+' 行。'+(range.summary?'汇总':'省略')+'原回传第 '+first+'–'+last+' 行（'+(start-end)+
     ' 字符），行号指回传文本。'+(range.files?'整文件省略（回传顺序编号=行范围）'+range.files+'。':'')+
     '完整内容已由宿主暂存。分段读取 await tools.read('+args+')，按行推进 offset。'+
     saved.retrievalHint+']\n'
   if (notice.length > 1024) return
-  return text.slice(0,end) + notice + text.slice(start)
+  return text.slice(0,end) + notice + (range.summary??'') + text.slice(start)
 }
 
 export function mountBudget(ctx, config = {}, disabled = new WeakSet()) {
@@ -191,7 +223,11 @@ export function mountBudget(ctx, config = {}, disabled = new WeakSet()) {
       }
       const calls = state.calls
       const info = calls.get(exec.parent) ?? {safe:true, docs:[]}
-      info.safe &&= calls.get(exec.token)?.safe !== false && safeChild(exec.name,result)
+      const plain = calls.get(exec.token)?.safe !== false && plainChild(exec.name,result)
+      info.safe &&= plain && readOnly.has(exec.name)
+      if (!plain) info.report=false
+      else if (info.report!==false && !readOnly.has(exec.name) && !['write','edit','todo_write'].includes(exec.name))
+        info.report=info.report ? false : testOutput(exec,result.value,result.content)
       if (info.docs) info.docs=info.safe ? accumulate(info.docs,exec.name,result.value) : undefined
       calls.set(exec.parent,info)
       return
@@ -199,6 +235,7 @@ export function mountBudget(ctx, config = {}, disabled = new WeakSet()) {
     const info = state?.calls.get(exec.token)
     if (!info?.after || result.isError || result.content?.[0]?.text?.length !== info.after) return
     state.stats.count++
+    if (info.report) state.stats.tests=(state.stats.tests??0)+1
     state.stats.before += info.before
     state.stats.after += info.after
     state.stats.saved += info.before-info.after
@@ -210,9 +247,9 @@ export function mountBudget(ctx, config = {}, disabled = new WeakSet()) {
     const decision = await next()
     try {
       const info = call(exec)
-      if (!info?.safe || disabled.has(exec.agent)) return decision
+      if ((!info?.safe && !info?.report) || disabled.has(exec.agent)) return decision
       const text = eligible(exec,result,decision)
-      const range = text && planPreview(text,info.docs)
+      const range = text && planPreview(text,info.docs,info.report)
       if (!range) return decision
       const shorter = await preview(ctx,exec,text,range)
       if (!shorter || disabled.has(exec.agent)) return decision

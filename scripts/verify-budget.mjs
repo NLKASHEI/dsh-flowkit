@@ -142,6 +142,33 @@ async function verify(withStore) {
     assert.match(firstFile.lines[0].text,/^--- doc-/)
     assert.equal(stats(agent).count,2)
     assert.equal(readdirSync(spill,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).length,3)
+    if (process.platform==='win32') {
+      const {LocalSubprocessRuntime}=await import(url('subprocess-local'))
+      const {PwshLocalExecutor}=await import(url('pwsh-local'))
+      ctx.reflect.provide('shellEnv',{collect:()=>({})})
+      new LocalSubprocessRuntime(ctx)
+      new PwshLocalExecutor(ctx,PwshLocalExecutor.Config({cwd:root}))
+      const pwsh=await import(url('tool-pwsh'))
+      await pwsh.apply(ctx,pwsh.Config({enableRunInBackground:false}))
+      const fixture="import test from 'node:test'\nimport assert from 'node:assert/strict'\n"+
+        "for(let i=0;i<14;i++) test('example '+i,()=>assert.equal(i,i+1))\n"
+      const report=await run(async tools=>{
+        await tools.write({file_path:join(root,'check.test.mjs'),content:fixture})
+        const r=await tools.pwsh({description:'Run failing fixture',workdir:root,command:'node --test --test-reporter=spec check.test.mjs'})
+        return 'file saved\nexit='+r.exitCode+'\n'+r.stdout.text+'\nend of run'
+      })
+      const summary=report.content[0].text
+      assert.match(summary.slice(0,150),/^file saved\nexit=1\n\[测试报告摘要/)
+      assert(summary.endsWith('\nend of run'))
+      assert.equal(summary.match(/test at /g).length,14)
+      assert(summary.includes('ℹ fail 14') && summary.length<report.value.result.length)
+      const args=JSON.parse(summary.match(/await tools\.read\((\{.*?\})\)/)[1])
+      assert.equal(readFileSync(args.file_path,'utf8'),report.value.result)
+      const page=(await run(tools=>tools.read(args))).value.result
+      assert.equal(page.lines[0].text,report.value.result.split(/\r?\n/)[args.offset-1])
+      assert.equal(stats(agent).tests,1)
+      console.log('PASS native pwsh, mixed write + node --test, failure locations and spill read',report.value.result.length,summary.length)
+    }
     stats.reset(agent)
     assert.equal(stats(agent).count,0)
     console.log(JSON.stringify({executor:'PtcExecutor',runtime:'deterministic',spill:'LocalSpillStore',

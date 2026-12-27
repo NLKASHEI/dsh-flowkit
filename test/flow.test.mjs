@@ -145,3 +145,39 @@ test('tool guidance distinguishes shell scope and advertises only active log fie
   assert.doesNotMatch(guide,/logFormat/)
   assert.match(workflow(sections([...names,'ops_grep'])),/logFormat.*invalidRows/)
 })
+
+test('shell choice and Git exception follow declared tools and platform',()=>{
+  const before=process.env.GIT_CONFIG_COUNT
+  try {
+    delete process.env.GIT_CONFIG_COUNT
+    const shell=sections(['ops_bash','pwsh'])
+    const guide=workflow(shell)
+    if(process.platform==='win32') assert.match(guide,/^Windows 命令首选原生 pwsh/)
+    else assert.doesNotMatch(guide,/Windows/)
+    assert.match(guide,/ops_bash 仅用 Bash 语法.*persistent:true/)
+    assert.doesNotMatch(guide,/Git 临时配置/)
+    process.env.GIT_CONFIG_COUNT='1'
+    assert.match(workflow(shell),/Git 临时配置缺键/)
+    assert.doesNotMatch(workflow(sections(['pwsh'])),/ops_bash|Git 临时配置/)
+    assert.doesNotMatch(workflow(sections(['ops_bash'])),/pwsh/)
+  } finally {
+    if(before===undefined) delete process.env.GIT_CONFIG_COUNT
+    else process.env.GIT_CONFIG_COUNT=before
+  }
+})
+test('combine related operations only in PTC, pair checklist with verified work',()=>{
+  const names=['read','grep','write','todo_write']
+  const guide=workflow(sections(names))
+  assert.match(guide,/同一 run_code.*成功再执行依赖项/)
+  assert.match(guide,/todo_write.*随操作.*只勾已核验项/)
+  assert.match(guide,/反例.*相邻边界.*旧版因目标缺陷失败/)
+  assert.doesNotMatch(workflow(sections(names,'REPL')),/run_code|await|allSettled/)
+})
+test('active log example is executable and limited to the available SDK mode',async()=>{
+  const guide=workflow(sections(['ops_grep']))
+  const [snippet]=guide.match(/await tools\.ops_grep\(.+?\)/)
+  const args=await run('return '+snippet,{ops_grep:async args=>args})
+  assert.deepEqual(args,{path:'app.log',pattern:'.',logFormat:'kv',where:['level=error'],fields:['id']})
+  assert.match(guide,/jsonl.*line.*truncatedInLine.*data.invalidRows/)
+  assert.doesNotMatch(workflow(sections(['ops_grep'],'REPL')),/await tools/)
+})

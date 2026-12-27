@@ -89,23 +89,34 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
   const has=(...keys)=>keys.every(k=>names.has(k))
   const any=(...keys)=>keys.some(k=>names.has(k))
   const ptc=functionBody(sections)
-  if (has('grep','read')) {
-    lines.push('先确认项目根目录，勿把命令 workdir 当成 read 的当前目录。复用完整路径及已读内容。同范围多关键词合并 grep，按文件和行号去重，邻近窗口合读，缺哪段补哪段。')
-    if (ptc) lines.push('用 run_code 串起搜索和读取，独立只读每批最多 4 项，Promise.allSettled 留下失败。长文件按实际末行推进 offset。')
-    lines.push('抽样标范围，查全补漏，截断或失败如实说明。')
-  } else if (ptc && has('read')) {
-    lines.push('多个已知文件按需指定 offset、limit，独立读取每批最多 4 项，保留失败和未读范围。')
+  if (process.platform==='win32' && has('pwsh')) lines.push('Windows 命令首选原生 pwsh（PowerShell）。')
+  if (has('ops_bash')) {
+    const git=Number(process.env.GIT_CONFIG_COUNT)>0?'Git 临时配置缺键时也可选它。':''
+    lines.push('ops_bash 仅用 Bash 语法，跨步保留目录或变量才设 persistent:true。'+git)
   }
-  if (has('todo_write')) lines.push('多阶段任务用 todo_write 列可验收目标，阶段变更和收尾时同步完整清单，只勾已核验项。')
-  if (has('read_image')) lines.push('图片用 read_image，按需选图。')
-  if (has('ops_inspect_local_file')) lines.push('需版本或十六进制时用 ops_inspect_local_file。')
+  if (ptc && any('read','edit','write','pwsh','bash','ops_bash'))
+    lines.push('相关操作合入同一 run_code，核实成功再执行依赖项。')
+  if (has('grep','read')) {
+    lines.push('核对根目录，workdir 不影响 read。复用路径和已读内容。grep 合并多关键词，按文件行号去重，合读邻段。')
+    if (ptc) lines.push('独立只读用 Promise.allSettled，每批最多 4 项。按末行推进 offset。')
+    lines.push('标明抽样、截断和失败，查全补漏。')
+  } else if (ptc && has('read')) {
+    lines.push('独立读取每批最多 4 项，按需设 offset、limit，标明失败和未读范围。')
+  }
+  if (has('todo_write')) lines.push('多阶段用 todo_write 列目标，随操作同步完整清单，收尾只勾已核验项。')
+  if (has('read_image')) lines.push('按需用 read_image。')
+  if (has('ops_inspect_local_file')) lines.push('查版本或十六进制用 ops_inspect_local_file。')
   if (has('ops_load_sdk')) {
-    const status=has('ops_status')?'ops_status 返回本步 active 和下步 nextActive。':''
-    lines.push('优先原生工具。多区段、文档、按版本写入或批处理用 ops_load_sdk 选 1–5 个原名替换上批，下步调用新声明的 ops_ 工具。'+status)
+    const status=has('ops_status')?'ops_status 看本步 active、下步 nextActive。':''
+    lines.push('优先原生。用 ops_load_sdk 选 1–5 个原名替换上批，下步生效。'+status)
   }
   if (has('ops_read_files')) lines.push('ops_read_files 逐项查 error 和 nextOffset。有 data.nextIndex 时取 files.slice(data.nextIndex) 继续。')
-  if (any('ops_grep','ops_glob')) lines.push('扩展搜索查 data.scanComplete 和 pageComplete。有 continuation 时原查询传此值并省略 offset。')
-  if (has('ops_grep')) lines.push('日志用 ops_grep，传 pattern、logFormat（jsonl 或 kv）、where（key=value 数组）、fields（顶层字段名数组）。核对 items[].line、fields、invalidRows 和截断。')
+  if (any('ops_grep','ops_glob')) lines.push('搜索查 data.scanComplete 和 pageComplete，续页保留原查询，以 continuation 替换 offset。')
+  if (has('ops_grep')) {
+    const args='{"path":"app.log","pattern":".","logFormat":"kv","where":["level=error"],"fields":["id"]}'
+    const sample=ptc?'await tools.ops_grep('+args+')':'ops_grep '+args
+    lines.push('日志示例 '+sample+'。JSON 行用 jsonl。查 data.items[].line 原行号、fields、truncatedInLine 和 data.invalidRows。')
+  }
   if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
   if (any('ops_read_table','ops_read_pdf','ops_read_docx'))
     lines.push('文档核对 data.scanComplete 和 revision。'+(has('ops_read_pdf')?'PDF 只读文字层。':''))
@@ -114,17 +125,14 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
   if (has('ops_replace')) lines.push('ops_replace 先 dryRun:true。逐文件检查结果，部分写入勿整批重放。')
   if (has('ops_batch')) lines.push('ops_batch 先 plan，核对清单后凭 data.id 执行 resume。先查已生效项，状态不明时勿重试。')
   if (any('ops_inspect_local_file','ops_diff','ops_read_pdf','ops_read_docx','ops_read_table','ops_result'))
-    lines.push('扩展分页用 data.nextOffset 作 offset，无进展查 data.nextAction。')
+    lines.push('扩展按 data.nextOffset 翻页，停滞查 data.nextAction。')
   if ([...names].some(n=>typeof n==='string' && n.startsWith('ops_') && !['ops_bash','ops_status'].includes(n))) {
-    lines.push('扩展返回先看 status。completed 区分预览与写入，partial 核对缺口，失败查 error 和已生效项。')
+    lines.push('查 status，区分预览和写入，partial 查缺口，失败查 error 和已生效项。')
   }
-  if (ptc && any('pwsh','bash','ops_bash')) {
-    lines.push('命令前台核对 exitCode、timedOut、aborted 和 stderr.text。后台 jobId 只表明已启动'+(has('job_output')?'，用 job_output 核实 job.status。':'。'))
-    if (has('ops_bash') && Number(process.env.GIT_CONFIG_COUNT)>0) lines.push('当前子进程可能缺少 Git 临时配置键。Git 命令优先用 ops_bash，它会检查并清理残缺配置。')
-    if (has('ops_bash')) lines.push('ops_bash 只写 Bash，条件用 && 或 if …; then …; fi。仅需复用目录或变量时设 persistent:true。')
-  }
+  if (ptc && any('pwsh','bash','ops_bash'))
+    lines.push('查 exitCode、timedOut、aborted、stderr.text。jobId 仅表示启动'+(has('job_output')?'，用 job_output 核实 job.status。':'。'))
   if (any('edit','write','ops_edit_file','ops_write_file','ops_replace','ops_batch','pwsh','bash','ops_bash'))
-    lines.push('修错先复现。复用现有校验，避免重复遍历和整文件重写。核对差异，区分语法检查、测试与实际运行，列出未验证项。')
+    lines.push('复用现有校验。选反例和相邻边界，先确认旧版因目标缺陷失败。最小修改，核对差异并复测，区分语法检查、测试、实际运行，注明未验项。')
   if (!lines.length) return ''
   lines.push('仅用已声明工具，拒绝后不绕过权限。')
   return lines.join('\n')

@@ -2,6 +2,14 @@
 
 为 DeepSeek Harness 的 TypeScript PTC 会话提供实时工具进度、按需工具和更短的工具说明。支持 **DSH NEXT 桌面版**，在 Windows、DSH NEXT 2.0.22-next（内核 0.2.2-rc.1）和 Git for Windows 下验证。
 
+## 3.0.4 工具选择与测试报告
+
+- Windows 上优先使用已声明的原生 `pwsh`。显式 Bash 语法、持久环境仍可用 `ops_bash`。选择由模型决定，插件不会自动改写或重试命令。
+- 相关操作可放进同一轮，先验证前置结果。建清单、更新进度尽量与实际工作合并。一份清单至少 60 秒且经过 4 步未更新才提醒一次，约 45 秒的用户可见汇报节奏不变。
+- 日志任务提示在首批读取时按需选择 `grep`，启用后才给字段筛选示例。连续两次同类程序语法错误时，一轮任务内最多提醒一次，检查共有语句、保留字与解构别名。回归测试优先寻找旧版确实失败的反例和相邻边界。
+- 超过 8,000 字符的 Node.js 常规 spec 失败报告可显示摘要。只匹配原生 `pwsh` 或 `bash` 运行单条 `node --test` 的完整标准输出，逐项核对失败名称、数量和位置。保留退出码、统计、失败项、原因与断言差异，折叠重复项和堆栈。即使同一步先写文件，也只替换匹配的报告，原始回传存入 DSH 本地暂存区，可按提示分段读取。输入 `/lean` 查看摘要次数和节省字符数。
+- 其他命令、已有截断、额外错误输出、格式不符、工具报错、权限不足或无法暂存时保留宿主输出。只读预览和测试摘要可一起关闭。
+
 ## 3.0.3 源码与日志
 
 - 多份完整源码或项目文档一起读取时，符合条件的回传可保留到 13,000 字符。更长的文本会先核对文件内容和边界，能按整份文件省略时列出编号和恢复行号。普通只读预览仍按 8,000 字符处理。无工具子调用的直接脚本由宿主处理。
@@ -13,8 +21,8 @@
 
 - **合并汇报**。长任务先说计划，普通进展约 45 秒合并一次。首次持续 30 秒没有正文，此后间隔 45 秒，在下一次工具步骤前提醒。短时间连发则每分钟最多提醒一次合并。关键阻碍、用户指定的节奏和静默要求优先。模型决定是否写正文，插件不删除消息。
 - **核对路径**。文件缺失时提醒核对父目录，若本轮成功结果里有同名项，再给针对性提示。只在本轮内存中比较路径摘要，不自动改路径、拦截或重试。
-- **只读预览**。主对话的 `run_code` 只调用支持的只读工具时，超过 8,000 字符的多行纯文本可在工具卡和模型上下文中显示首尾、遗漏行范围与取回方法。全文额外写入 DSH 的本地暂存区，按提示用 `read` 分段读取，沿用宿主权限、行长限制和清理策略。含写入、命令、工具报错、图片、结构化返回或缺少暂存服务时，沿用宿主行为。
-- **核对清单**。已有未完成项且至少 30 秒未更新时，按实际工具步骤提醒同步。同一份清单最多提醒两次，不自动勾选，不唤醒已结束的任务。输入 `/lean` 查看各类提醒、预览次数及节省的字符数。
+- **只读预览**。主对话的 `run_code` 只调用支持的只读工具时，超过 8,000 字符的多行纯文本可在工具卡和模型上下文中显示首尾、遗漏行范围与取回方法。全文额外写入 DSH 的本地暂存区，按提示用 `read` 分段读取，沿用宿主权限、行长限制和清理策略。含写入、命令、工具报错、图片、结构化返回或缺少暂存服务时不使用只读预览。测试摘要另见 3.0.4。
+- **核对清单**。已有未完成项且长时间未更新时提醒同步。自 3.0.4 起采用上文的间隔，不自动勾选，不唤醒已结束的任务。输入 `/lean` 查看各类提醒、预览次数及节省的字符数。
 
 ## 3.0.1 命令执行
 
@@ -32,13 +40,13 @@
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.3](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.3)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.4](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.4)。
 
 ~~~text
-github:NLKASHEI/dsh-prompt-lean#v3.0.3
+github:NLKASHEI/dsh-prompt-lean#v3.0.4
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.3`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.3/dsh-prompt-lean-3.0.3.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.4`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.4/dsh-prompt-lean-3.0.4.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/lean bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -47,7 +55,7 @@ github:NLKASHEI/dsh-prompt-lean#v3.0.3
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `lean-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.3
+dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.4
 ~~~
 
 ## 日常使用
@@ -160,7 +168,7 @@ node scripts/setup.mjs --status
 
 currentSource 表示已安装源码和路径匹配。lastLiveHost 表示仍在运行的进程曾加载该版本。确认扩展功能还可查看 `/lean bash`。宿主可能缓存旧模块，升级时可先完全退出 DSH，再运行安装命令并重开。
 
-可追加 `--no-compat` 关闭 20 个扩展接口，用 `--no-budget` 关闭只读预览，或用 `--no-flow`、`--no-compact`、`--no-approval`、`--no-progress` 分别关闭操作指引、类型复用、审批文案和进度指引。重复安装以本次所选参数为准。运行 `node scripts/setup.mjs --remove` 撤销注册，保留备份和版本目录。
+可追加 `--no-compat` 关闭 20 个扩展接口，用 `--no-budget` 关闭只读预览与测试摘要，或用 `--no-flow`、`--no-compact`、`--no-approval`、`--no-progress` 分别关闭操作指引、类型复用、审批文案和进度指引。重复安装以本次所选参数为准。运行 `node scripts/setup.mjs --remove` 撤销注册，保留备份和版本目录。
 
 ## 验证和维护
 

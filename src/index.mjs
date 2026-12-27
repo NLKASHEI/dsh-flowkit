@@ -84,8 +84,8 @@ function command(ctx, stats, disabled, tracker, api, budget) {
           '扩展失败 '+m.failed+' 次，命令异常 '+m.exits+' 次。'+
           '\n顶层工具回传 '+m.chars+' 字符。进度提醒 '+m.reminders+' 次，带可见正文的工具步骤 '+m.reports+' 次。'+
           '\n合并汇报提醒 '+m.pace+' 次，路径纠错提醒 '+m.paths+' 次，重复读取提醒 '+m.repeats+' 次。'+
-          '建清单提醒 '+m.plans+' 次，清单核对 '+m.todoChecks+' 次，日志筛选提示 '+m.logs+' 次。'+
-          (b.count ? '只读预览 '+b.count+' 次，少回传 '+b.saved+' 字符。' : '') : ''
+          '建清单提醒 '+m.plans+' 次，清单核对 '+m.todoChecks+' 次，日志筛选提示 '+m.logs+' 次，重复语法错误提醒 '+m.syntax+' 次。'+
+          (b.count ? '只读预览 '+(b.count-(b.tests??0))+' 次，测试摘要 '+(b.tests??0)+' 次，共少回传 '+b.saved+' 字符。' : '') : ''
         return ok('最近一次组装的提示词段共 '+data.before+' → '+data.after+' 字符，'+
           '净变化 '+(data.after-data.before)+'。计量在变量展开前，仅供比较。'+
           '\n工具声明 '+data.sdkBefore+' → '+data.sdkAfter+' 字符。可用 /lean examples 查看示例。'+usage+(api.status?'\n'+api.status(agent):''))
@@ -144,7 +144,7 @@ export function apply(ctx, config = {}) {
           changed=true
         }
         if (agent && typeof agent==='object') stats.set(agent,{root,before:count(original.sections),after:count(sections),
-          sdkBefore,sdkAfter,todo:names.has('todo_write'),logTool:names.has('ops_load_sdk') && names.has('grep') && names.has('read'),
+          sdkBefore,sdkAfter,todo:names.has('todo_write'),logTool:!names.has('ops_grep') && names.has('ops_load_sdk') && names.has('grep') && names.has('read'),
           examples:flow && sdkBefore?availableExamples(sections,original.tools,names):[]})
         return changed ? {...original,sections} : original
       } catch {

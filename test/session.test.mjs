@@ -126,7 +126,7 @@ test('todo snapshots expire on completion or turn change, no invented status',()
         at.push(i)
       }
     }
-    assert.deepEqual(at,flow?[7,13]:[])
+    assert.deepEqual(at,flow?[13]:[])
     assert.equal(h.meter().todoChecks,at.length)
     write(['pending'])
     write(['completed'])
@@ -160,7 +160,7 @@ test('complex requests get one early, capability-scoped plan and log hint',()=>{
   const h=harness({},{todo:true,logTool:true})
   const task='复现并修复日志 secret.log 中的问题，补回归测试'
   const hint=h.step(1,0,task).content[0].text
-  assert.match(hint,/todo_write/)
+  assert.match(hint,/todo_write.*同一步/)
   assert.match(hint,/ops_load_sdk/)
   assert.doesNotMatch(hint,/secret/)
   assert.equal(h.step(2,1,task),undefined)
@@ -205,4 +205,27 @@ test('large direct output is flagged but intentionally preserved source is quiet
     if(!i) assert.equal(hint,undefined)
     else assert.match(hint.content[0].text,/回传过大/)
   }
+})
+
+test('consecutive PTC syntax failures get one targeted hint without echoing logs',()=>{
+  const error='Error: code run failed (exception): Expression expected\nsecret'
+  function run(entries,flow=true){
+    const h=harness({flow,progress:false})
+    h.step(1,0,'go')
+    const hints=[]
+    for(const [i,m] of entries.entries()){
+      h.call(i+1,i)
+      h.emit('tool/result',{message:{isError:!!m,content:[{type:'text',text:m||error}]}})
+      const hint=h.step(i+2,i+1)
+      if(hint) hints.push(hint.content[0].text)
+    }
+    assert.equal(h.meter().syntax,hints.length)
+    return hints
+  }
+  const got=run([error,error,error,error])
+  assert.equal(got.length,1)
+  assert.match(got[0],/语法错误.*保留字/)
+  assert.doesNotMatch(got[0],/secret|Expression/)
+  assert.deepEqual(run([error,null,error,'SyntaxError: unrelated','other\n'+error]),[])
+  assert.deepEqual(run([error,error],false),[])
 })
