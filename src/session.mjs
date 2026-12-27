@@ -14,7 +14,7 @@ function snapshot(text) {
 
 function counters() {
   return {runs:0,nested:0,reads:0,peak:0,direct:0,errors:0,failed:0,exits:0,chars:0,
-    pending:new Map(),reports:0,reminders:0,pace:0,paths:0,todoChecks:0}
+    pending:new Map(),reports:0,reminders:0,pace:0,paths:0,repeats:0,plans:0,logs:0,todoChecks:0}
 }
 
 function begin(turn, now, meter, flow) {
@@ -54,8 +54,33 @@ const customPace = /每(?:一?步|.{1,10}(?:秒|分钟|次|步)).{0,8}(?:汇报|
 const silent = /静默|(?:不用|不要|无需|别|不必).{0,8}(?:汇报|播报|报告进度)|只(?:要|给|输出|返回|回复)(?:最终|结果|答案|[ ]?json)|\b(?:silently|no progress (?:updates|reports)|only (?:return|output) (?:the final|json))\b/i
 const feasibility = /(?:我)?(?:要是|如果|假如)(?:我)?想.{0,100}(?:可以|可行|能行|行[吗么不])|(?:只|先)(?:问问|分析|讨论|评估|看看可行性)|(?:可行性如何|是否可行|能否实现|is (?:it|this|that) (?:possible|feasible))/i
 
+// Classify only explicit user instructions. Never infer a plan from tool output.
+function opening(state, text, caps) {
+  if (feasibility.test(text)) return '核对请求范围。若只是询问可行性，给出结论、依据与限制即可。只有用户明确要求执行时才改动。'
+  if (state.muted) return
+  const hints=[]
+  const logs=/日志|抓包|\.(?:log|jsonl|ndjson)\b|\blogs?\b/i.test(text)
+  const multi=/多(?:个|项|处|模块|阶段|文件)|跨(?:文件|项目|模块)|所有|逐[项个条]|\bmulti(?:ple|[- ]stage|[- ]file)\b/i.test(text)
+  const fix=/修复|修好|修正|修掉|改动|重构|实现|部署|迁移|\b(?:fix|implement|refactor|migrate|deploy)\b/i.test(text)
+  const verify=/回归|验收|验证|测试|复现|回放|发布|\b(?:test\w*|verify|reproduce|release)\b/i.test(text)
+  const noPlan=/(?:不要|不用|无需|别|不必).{0,10}(?:计划|清单|todo)|只读|(?:不|别)(?:要)?改动|\b(?:no|skip|without) (?:a )?(?:todo|plan|checklist)/i
+  if (caps.todo && !state.todo && !state.noted.has('plan') &&
+      fix && (multi || verify && logs) && !noPlan.test(text)) {
+    hints.push('若要执行这项多阶段任务，先用 todo_write 列出分阶段验收目标，再开始操作。已有清单就沿用，简单问答或用户不需要时跳过。')
+    state.noted.add('plan')
+    state.meter.plans++
+  }
+  if (logs && !state.noted.has('log')) {
+    hints.push('处理日志先组合全部条件再关联，保留原始行号。只回传命中项、计数、遗漏和解析失败，勿附未筛选全集。'+
+      (caps.logTool?'大批量键值或 JSONL 日志可用 ops_load_sdk({tools:["grep"]}) 加载字段筛选。':''))
+    state.noted.add('log')
+    state.meter.logs++
+  }
+  return hints.join('\n')
+}
+
 // Observe completion values, never retain arguments, paths, output or user text.
-export function monitor(ctx, config, disabled, stats) {
+export function monitor(ctx, config, disabled, stats, budget) {
   const meters = new WeakMap(), live = new WeakMap()
   const progress = config.progress !== false, flow = config.flow !== false
   function meter(agent) {
@@ -76,7 +101,8 @@ export function monitor(ctx, config, disabled, stats) {
     if (event.type === 'tool/result' && Array.isArray(event.data.message?.content)) {
       const chars = event.data.message.content.reduce((n,p)=>n+(p.text?.length??0),0)
       state.meter.chars+=chars
-      if (chars>10000) state.large=true
+      if (state.paths && event.data.message.content.some(p=>p.text?.includes('Full formatted result stored at:'))) state.paths.preview()
+      if (chars>10000 && !state.sourceCalls?.delete(event.data.message.toolCallId)) state.large=true
       return
     }
     if (event.type !== 'assistant/message' || !Array.isArray(event.data.message?.content)) return
@@ -116,6 +142,8 @@ export function monitor(ctx, config, disabled, stats) {
       return
     }
     if (exec.name==='run_code') {
+      if (state?.paths && budget?.wasPreview?.(exec)) state.paths.preview()
+      if (state?.paths && root!=null && budget?.isSourceBatch?.(exec)) (state.sourceCalls??=new Set()).add(root)
       m.runs++
       m.peak=Math.max(m.peak,m.pending.get(root)??0)
       m.pending.delete(root)
@@ -124,7 +152,8 @@ export function monitor(ctx, config, disabled, stats) {
 
   function prepare({agent,turn,step,signal}, messages, now=Date.now()) {
     const session=agent?.session
-    if (!session || signal?.aborted || !stats.get(agent)?.root || disabled.has(agent) || !step) {
+    const caps=stats.get(agent)
+    if (!session || signal?.aborted || !caps?.root || disabled.has(agent) || !step) {
       live.delete(session)
       return
     }
@@ -133,6 +162,7 @@ export function monitor(ctx, config, disabled, stats) {
       state=begin(turn,now,meter(agent),flow)
       live.set(session,state)
     }
+    state.sourceCalls?.clear()
     const input=messages.findLast(m=>m?.source?.kind==='user')
     if (input) {
       const text=Array.isArray(input.content) ? input.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : ''
@@ -140,15 +170,17 @@ export function monitor(ctx, config, disabled, stats) {
       state.mark=now
       state.reportAt=undefined
       state.started=state.rapid=false
-      if (flow && feasibility.test(text)) return snapshot('核对请求范围。若只是询问可行性，给出结论、依据与限制即可。只有用户明确要求执行时才改动。')
-      return
+      const hint=flow && opening(state,text,caps)
+      return hint ? snapshot(hint) : undefined
     }
     // Only a continuation of actual tool use may get a reminder. A completed
     // step, a rejected request, and a fresh/empty turn can never be restarted.
     if (!state.step || state.step!==step-1) return
     const path=state.paths?.take()
     if (path) state.meter.paths++
-    const hints=[progress && progressHint(state,now),path,todoHint(state,now)].filter(Boolean)
+    const repeat=state.paths?.takeRepeat()
+    if (repeat) state.meter.repeats++
+    const hints=[progress && progressHint(state,now),path,repeat,caps.todo && todoHint(state,now)].filter(Boolean)
     function once(key,needed,text) {
       if (flow && needed && !state.noted.has(key)) {
         hints.push(text)
@@ -156,7 +188,7 @@ export function monitor(ctx, config, disabled, stats) {
       }
     }
     once('search',!path && state.searches>=5,'刚才搜索密集。能合并的同范围关键词用一次正则，独立只读请求限量并行。')
-    once('large',state.large,'上一步回传过大。后续先在程序内筛选、去重，仅返回关键片段、位置和遗漏范围。')
+    once('large',state.large,'上一步回传过大。包括直接读日志时，在程序内先筛选再去重，保留原行号、计数、遗漏和错误，不打印原始全集。')
     once('check',!path && state.problem,'发现失败或非零退出。核对原因及已生效的改动，修正后针对性复查，按实际验证的版本与范围汇报。')
     state.searches=0
     state.large=state.problem=false

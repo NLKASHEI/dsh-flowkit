@@ -209,12 +209,37 @@ async function* texts(args, io, s, replace = false) {
   }
 }
 
+// Log projection is opt-in. Filter full lines in the worker, before the
+// response budget. Keep physical source line numbers even for sparse matches.
+function logProjector({logFormat, fields, where = []}) {
+  const terms = where.map(term => [term.slice(0,term.indexOf('=')),term.slice(term.indexOf('=')+1)])
+  return line => {
+    let row
+    if (logFormat === 'jsonl') {
+      try { row = JSON.parse(line) } catch { return null }
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return null
+    } else {
+      row = Object.create(null)
+      for (const token of line.split(/\s+/)) {
+        const at = token.indexOf('=')
+        if (at > 0) row[token.slice(0,at)] = token.slice(at+1)
+      }
+      if (!Object.keys(row).length) return null
+    }
+    for (const [key,value] of terms) {
+      if (!Object.hasOwn(row,key) || typeof row[key] === 'object' && row[key] !== null || String(row[key]) !== value) return
+    }
+    const picked = Object.fromEntries(fields.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]))
+    try { return JSON.stringify(picked) } catch { return null }
+  }
+}
+
 // Only the worker compiles user regexes. A pathological expression cannot
 // block the plugin thread. Native single-line searches use the host's rg.
 function workerSearch({args, sources}) {
   const regex = new RegExp(args.pattern, 'u' + (args.caseInsensitive ? 'i' : '') + (args.multiline ? 'gm' : ''))
-  const matches = []
-  let cost = 0
+  const matches = [], project = args.logFormat && logProjector(args)
+  let cost = 0, invalidRows = 0
   for (const {path, text} of sources) {
     let lineNumber = 1, cursor = 0
     const results = args.multiline ? text.matchAll(regex) : text.matchAll(/[^\n]*(?:\n|$)/g)
@@ -222,15 +247,17 @@ function workerSearch({args, sources}) {
       if (args.multiline) {
         for (; cursor < hit.index; cursor++) if (text[cursor] === '\n') lineNumber++
       } else if (!hit[0]) break
-      const line = args.multiline ? hit[0] : hit[0].replace(/\r?\n$/, '')
-      if (args.multiline || regex.test(line)) {
-        if (matches.length >= 20000 || (cost += line.length + path.length) > 4 * MiB) return { matches, truncated: true }
-        matches.push({path, lineNumber, line})
-      }
-      if (!args.multiline) lineNumber++
+      const raw = args.multiline ? hit[0] : hit[0].replace(/\r?\n$/, '')
+      const number = args.multiline ? lineNumber : lineNumber++
+      if (!args.multiline && !regex.test(raw)) continue
+      const line = project ? project(raw) : raw
+      if (line === null) invalidRows++
+      if (line == null) continue
+      if (matches.length >= 20000 || (cost += line.length + path.length) > 4 * MiB) return { matches, invalidRows, truncated: true }
+      matches.push({path, lineNumber:number, line})
     }
   }
-  return { matches }
+  return { matches, invalidRows }
 }
 if (workerData?.kind === 'lean-search-worker') {
   try { parentPort.postMessage(workerSearch(workerData)) }
@@ -252,8 +279,9 @@ async function isolated(args, io, s) {
       worker.once('error', reject)
       worker.once('exit', () => reject(Object.assign(new Error('Search worker stopped'), {code:'WORKER_STOPPED'})))
     })
-    if (result.invalid) fail('INVALID_PATTERN', 'Use a JavaScript regular expression for hidden or multiline searches')
+    if (result.invalid) fail('INVALID_PATTERN', 'Use a JavaScript regular expression for hidden, log or multiline searches')
     if (result.timeout || result.truncated) stop(s, result.timeout ? 'time' : 'scan-budget')
+    if (result.invalidRows) { s.invalidRows = result.invalidRows; s.scanComplete = false }
     return result.matches
   } finally {
     clearTimeout(timer)
@@ -299,7 +327,17 @@ async function grep(args, io, s) {
   check(typeof args.pattern === 'string' && args.pattern.length && args.pattern.length <= 8192, 'Expected a nonempty regex up to 8192 characters')
   const before = args.beforeContext ?? 0, after = args.afterContext ?? 0
   range(before, 0, 32); range(after, 0, 32)
-  const fallback = args.multiline || args.includeHidden
+  const log = args.logFormat !== undefined
+  if (log || args.fields !== undefined || args.where !== undefined) {
+    const {fields, where = []} = args
+    check(['jsonl','kv'].includes(args.logFormat) && !args.multiline && !before && !after &&
+      args.lineNumbers !== false && args.outputMode !== 'definitions', 'Log fields require jsonl or kv, one physical line, no context')
+    check(Array.isArray(fields) && fields.length && fields.length<=24 &&
+      fields.every(k=>typeof k==='string' && k.length && k.length<=128), 'Select 1–24 top-level fields')
+    check(Array.isArray(where) && where.length<=16 && where.every(t=>typeof t==='string' &&
+      t.length<=1024 && t.indexOf('=')>0), 'Use up to 16 key=value filters')
+  }
+  const fallback = log || args.multiline || args.includeHidden
   const rows = await (fallback ? isolated : native)(args, io, s)
   rows.sort((a,b) => cmp(a,b) || a.lineNumber-b.lineNumber)
   const mode = args.outputMode ?? 'content', items = [], counts = new Map()
@@ -312,7 +350,8 @@ async function grep(args, io, s) {
     matches++
     counts.set(path, (counts.get(path) ?? 0) + 1)
     if (['count','files_with_matches','summary'].includes(mode)) continue
-    const item = {path, ...(args.lineNumbers === false ? {} : {line}), ...preview(text), ...(kind ? {kind} : {})}
+    const output = log && text.length <= 2048 ? {fields:JSON.parse(text)} : preview(text)
+    const item = {path, ...(args.lineNumbers === false ? {} : {line}), ...output, ...(kind ? {kind} : {})}
     if (before || after) {
       if (previous !== path) {
         previous = path
@@ -346,6 +385,7 @@ async function grep(args, io, s) {
     for (const [path,count] of counts) items.push(mode === 'count' ? {path,count} : {path})
   }
   return page(args,s,items,{ matches, files:counts.size, scope:fallback ? 'bounded-walk' : 'native-rg',
+    ...(log ? {invalidRows:s.invalidRows ?? 0} : {}),
     ...(fallback ? {} : {scannedFilesBasis:'observed matching files'}) },rows)
 }
 
@@ -399,8 +439,11 @@ export const searchTools = {
   glob: tool('List files, directories or both without following links. Check scanComplete and pageComplete.',
     { path, pattern:glob, kind:choice('file','directory','all'), outputMode:choice('paths','details'),
       sort:choice('path','modified'), ...paging },list),
-  grep: tool('Find text with host ripgrep. Multiline or hidden searches use bounded JavaScript regex. Definitions are heuristic.',
+  grep: tool('Find text with host ripgrep. Multiline, log or hidden searches use bounded JavaScript regex. Definitions are heuristic.',
     { path, pattern:string('One regex.'), glob, outputMode:choice('files_with_matches','content','count','summary','definitions'),
+      logFormat:choice('jsonl','kv'),
+      fields:{type:'array',items:string('Top-level key'),description:'Required in log mode. Return only these keys in items[].fields with line. Check invalidRows and truncatedInLine.'},
+      where:{type:'array',items:string('key=value'),description:'Log mode only. Exact AND after regex. kv uses whitespace-separated key=value tokens.'},
       caseInsensitive:flag('Ignore case.'), lineNumbers:flag('Include line numbers, default true.'),
       beforeContext:integer('0–32 lines.'), afterContext:integer('0–32 lines.'), multiline:flag('Match across lines.'),
       exactTotal:flag('Full totals when possible, default true.'), ...paging },grep),

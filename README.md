@@ -2,6 +2,13 @@
 
 为 DeepSeek Harness 的 TypeScript PTC 会话提供实时工具进度、按需工具和更短的工具说明。支持 **DSH NEXT 桌面版**，在 Windows、DSH NEXT 2.0.22-next（内核 0.2.2-rc.1）和 Git for Windows 下验证。
 
+## 3.0.3 源码与日志
+
+- 多份完整源码或项目文档一起读取时，符合条件的回传可保留到 13,000 字符。更长的文本会先核对文件内容和边界，能按整份文件省略时列出编号和恢复行号。普通只读预览仍按 8,000 字符处理。无工具子调用的直接脚本由宿主处理。
+- 同一轮重复读取相同内容时最多提醒一次，能续读时给出下一行。仅在内存保留有上限的摘要，写入、命令、失败和预览会清空读取记录。读文件时提醒区分会话目录与单条命令的工作目录。
+- 明确的多阶段修复可在开头提示建清单，处理日志时提示先筛选再关联。提醒仅作建议，不自动发起工具调用或拦截核验。汇报节奏不变。用 `/lean` 查看各项次数。
+- 按需加载的 `ops_grep` 支持按字段筛选 JSONL 和空白分隔的键值日志，保留原文件名和行号。常驻工具仍为 4 个。
+
 ## 3.0.2 长任务
 
 - **合并汇报**。长任务先说计划，普通进展约 45 秒合并一次。首次持续 30 秒没有正文，此后间隔 45 秒，在下一次工具步骤前提醒。短时间连发则每分钟最多提醒一次合并。关键阻碍、用户指定的节奏和静默要求优先。模型决定是否写正文，插件不删除消息。
@@ -25,13 +32,13 @@
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.2](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.2)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.3](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.3)。
 
 ~~~text
-github:NLKASHEI/dsh-prompt-lean#v3.0.2
+github:NLKASHEI/dsh-prompt-lean#v3.0.3
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.2`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.2/dsh-prompt-lean-3.0.2.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.3`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.3/dsh-prompt-lean-3.0.3.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/lean bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -40,7 +47,7 @@ github:NLKASHEI/dsh-prompt-lean#v3.0.2
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `lean-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.2
+dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.3
 ~~~
 
 ## 日常使用
@@ -66,7 +73,7 @@ dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.2
 | 常驻 | ops_bash | 一次性 Bash、脚本文件、后台任务、会话内持久 Bash |
 | 常驻 | ops_inspect_local_file | UTF-8 文本和 16 字节十六进制行，首行 1，兼容 0 |
 | 常驻 | ops_status、ops_load_sdk | 查询可用目录，下一步加载 1 至 5 个接口 |
-| 按需 | ops_glob、ops_grep | 路径筛选、上下文、计数、分页和多行匹配 |
+| 按需 | ops_glob、ops_grep | 路径筛选、上下文、计数、分页、多行匹配与日志字段筛选 |
 | 按需 | ops_read_files、ops_stat、ops_diff | 批量读取、文件版本及文本差异 |
 | 按需 | ops_write_file、ops_edit_file、ops_replace | 带版本条件的写入和局部修改、跨文件字面量替换 |
 | 按需 | ops_copy、ops_move、ops_remove | 单文件操作，要求匹配源版本，不覆盖目标 |
@@ -100,11 +107,22 @@ await tools.ops_bash({description:'初始化项目环境',persistent:true,comman
 return await tools.ops_bash({description:'核验之前的环境',persistent:true,command:'printf "%s" "$DEMO"'})
 ~~~
 
+处理日志时，先用 `return await tools.ops_load_sdk({tools:['grep']})` 选择接口。下一步只读取相关字段，例如
+
+~~~ts
+return await tools.ops_grep({
+  path:'events.ndjson', pattern:'.', logFormat:'jsonl',
+  where:['env=prod','ok=false'], fields:['id','time','error']
+})
+~~~
+
+`pattern` 先匹配原行，`where` 按顶层标量的字符串值精确匹配，所有条件须同时满足。选填最多 16 条条件。`fields` 必填 1–24 个顶层键。键值模式 `logFormat:'kv'` 按空白拆分 `key=value`，不识别带空格的引号值。结果见 `data.items[].line` 和 `fields`。超长项仅显示所选字段的文本预览，带 `truncatedInLine`。匹配正则后无法解析的行计入 `data.invalidRows`，此时 `scanComplete` 为 false。日志模式按物理行扫描，不与跨行、上下文或声明检索混用。
+
 ### 边界与失败处理
 
 - 默认每次新开 Bash。Windows 调用宿主 PowerShell 工具启动 Git Bash，非交互，不读取登录脚本。用 command 或 script_path 二选一，工作目录基于会话工作区。run_in_background 交给宿主 job_output、job_kill 管理。任务转后台时返回的 jobId 仅表示已启动。默认超时 120 秒，上限 600 秒。graceMs 接受旧参数，实际终止宽限期由宿主或持久进程管理器决定。
 - 持久模式使用宿主管理的标准输入输出管道，串行执行，保留 cd、变量和函数。只有显式提供 workdir 才重设目录。每个输出流最多保留 65,536 个字符。超时、中止、权限或工作区发生变化时会清理或重建进程。交互式终端、临时提权、script_path 和宿主后台任务不在持久通道内执行。权限不足时不会自动换通道。
-- 新建文件的 expectedRevision 为 absent，已有文件使用最近一次读取的 SHA-256。宿主写入时还核验版本。复制和移动仅支持宿主可无损处理的 UTF-8 文本，检查二进制文件可用 hex。单文件快照上限 16 MiB。PDF 读取前 32 页的文字层，无 OCR。DOCX 仅取正文段落及表格。普通 grep 遵守宿主的忽略规则。多行和显式隐藏文件匹配用限时 JavaScript 正则。声明位置识别使用启发式规则。
+- 新建文件的 expectedRevision 为 absent，已有文件使用最近一次读取的 SHA-256。宿主写入时还核验版本。复制和移动仅支持宿主可无损处理的 UTF-8 文本，检查二进制文件可用 hex。单文件快照上限 16 MiB。PDF 读取前 32 页的文字层，无 OCR。DOCX 仅取正文段落及表格。普通 grep 遵守宿主的忽略规则。多行、日志字段和显式隐藏文件匹配用限时 JavaScript 正则。声明位置识别使用启发式规则。
 - 跨文件操作逐个提交。先用 dryRun 或 batch 的 plan 查看范围，再以 resume 和返回的 id 执行计划。run 会立即执行。批处理限工作区内独立路径，禁止穿过链接或覆盖现有目标。中途遇到冲突会停止，已完成项保留。结果不确定时请先核验现场，避免重复执行。
 - ops_result 的 put、page、release 只处理当前会话内存对象。每会话最多 64 个引用，总计最多 10 MiB。计划最多保留 16 个。未继承其他插件历史引用、计划或进程。
 - 兼容以工具名、主要参数和常用结果字段为目标。返回声明保留常用字段，其余字段按实际结果访问。旧脚本若依赖内部状态、特定错误文本或未公开字段，应先在副本中验证。

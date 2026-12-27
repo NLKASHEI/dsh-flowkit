@@ -5,7 +5,7 @@ import manifest from '../package.json' with {type:'json'}
 import { writeFileSync } from 'node:fs'
 import { mountTools } from './tools.mjs'
 import { compactSdk } from './compact.mjs'
-import { rewriteGuide, workflow, availableExamples } from './flow.mjs'
+import { rewriteGuide, workflow, availableExamples, capabilities } from './flow.mjs'
 
 export const name = 'dsh-prompt-lean'
 export const inject = ['systemPrompt']
@@ -83,7 +83,8 @@ function command(ctx, stats, disabled, tracker, api, budget) {
           '\n本会话已完成 run_code '+m.runs+' 次，子调用 '+m.nested+' 次（其中读文件 '+m.reads+' 次），单次最多 '+m.peak+' 个子调用。其他直接调用 '+m.direct+' 次，错误结果共 '+m.errors+' 个。'+
           '扩展失败 '+m.failed+' 次，命令异常 '+m.exits+' 次。'+
           '\n顶层工具回传 '+m.chars+' 字符。进度提醒 '+m.reminders+' 次，带可见正文的工具步骤 '+m.reports+' 次。'+
-          '\n合并汇报提醒 '+m.pace+' 次，路径纠错提醒 '+m.paths+' 次，清单核对提醒 '+m.todoChecks+' 次。'+
+          '\n合并汇报提醒 '+m.pace+' 次，路径纠错提醒 '+m.paths+' 次，重复读取提醒 '+m.repeats+' 次。'+
+          '建清单提醒 '+m.plans+' 次，清单核对 '+m.todoChecks+' 次，日志筛选提示 '+m.logs+' 次。'+
           (b.count ? '只读预览 '+b.count+' 次，少回传 '+b.saved+' 字符。' : '') : ''
         return ok('最近一次组装的提示词段共 '+data.before+' → '+data.after+' 字符，'+
           '净变化 '+(data.after-data.before)+'。计量在变量展开前，仅供比较。'+
@@ -97,7 +98,7 @@ export function apply(ctx, config = {}) {
   if (config.enabled === false) return
   const stats=new WeakMap(), disabled=new WeakSet()
   const budget=mountBudget(ctx,config,{has:agent=>disabled.has(agent)||!stats.get(agent)?.root})
-  const tracker=monitor(ctx,config,disabled,stats)
+  const tracker=monitor(ctx,config,disabled,stats,budget)
   mountProgress(ctx,config)
   const api=mountTools(ctx,disabled,config)
   const flow=config.flow!==false
@@ -128,8 +129,9 @@ export function apply(ctx, config = {}) {
           return {...section,text}
         })
         const root=rootConversation(original, context)
+        const names=flow ? capabilities(sections,original.tools) : new Set()
         if (flow && !sections.some(s=>s.name==='prompt-lean:flow' || s.complete)) {
-          const text=workflow(sections,original.tools)
+          const text=workflow(sections,original.tools,names)
           if (text) {
             sections.push({name:'prompt-lean:flow',text,interpolate:false})
             changed=true
@@ -142,7 +144,8 @@ export function apply(ctx, config = {}) {
           changed=true
         }
         if (agent && typeof agent==='object') stats.set(agent,{root,before:count(original.sections),after:count(sections),
-          sdkBefore,sdkAfter,examples:flow && sdkBefore?availableExamples(sections,original.tools):[]})
+          sdkBefore,sdkAfter,todo:names.has('todo_write'),logTool:names.has('ops_load_sdk') && names.has('grep') && names.has('read'),
+          examples:flow && sdkBefore?availableExamples(sections,original.tools,names):[]})
         return changed ? {...original,sections} : original
       } catch {
         return original

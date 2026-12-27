@@ -133,3 +133,46 @@ test('replace retains per-file status on conflict and records read gaps',async()
   assert.deepEqual(skipped.data.skippedPaths,['b.txt'])
   assert.equal(skipped.data.skipReasons.unreadable,1)
 })
+
+test('kv logs filter all terms before paging, keeping sparse physical line numbers', async () => {
+  const {files,io}=fixture()
+  files.set('events.log',Array.from({length:520},(_,i)=>
+    'ts=00:01 env='+(i===12?'stage':'prod')+' event='+(i%251===0||i===12?'ok':'err')+' id='+i+' private=hidden'
+  ).join('\r\n'))
+  const args={path:'events.log',pattern:'.',logFormat:'kv',where:['env=prod','event=ok'],fields:['id'],limit:2}
+  const {data}=await grep.run(args,io)
+  assert.equal(data.matches,3)
+  assert.deepEqual(data.items.map(i=>[i.line,i.fields]),[[1,{id:'0'}],[252,{id:'251'}]])
+  assert.doesNotMatch(JSON.stringify(data),/hidden|private/)
+  const tail=await grep.run({...args,continuation:data.continuation},io)
+  assert.equal(tail.data.items[0].line,503)
+  assert.equal(tail.data.scanComplete,true)
+  await assert.rejects(grep.run({...args,where:[],continuation:data.continuation},io),{code:'SEARCH_STALE'})
+})
+test('JSONL preserves types, marks bad rows and never returns raw rows', async () => {
+  const {files,io}=fixture()
+  files.set('events.ndjson',[
+    'bad', '[]', '{"event":"a=b","ok":false,"n":0,"private":"hidden","tags":[1,2]}',
+    '{"event":"a=b","ok":true,"n":0}', '{"event":["a=b"],"ok":false,"n":0}'
+  ].join('\n'))
+  const args={path:'events.ndjson',pattern:'.',logFormat:'jsonl',fields:['ok','n','tags','toString'],where:['ok=false','n=0','event=a=b']}
+  const {data,status}=await grep.run(args,io)
+  assert.equal(status,'partial')
+  assert.equal(data.invalidRows,2)
+  assert.equal(data.scanComplete,false)
+  assert.deepEqual(data.items.map(i=>[i.line,i.fields]),[[3,{ok:false,n:0,tags:[1,2]}]])
+  assert.doesNotMatch(JSON.stringify(data),/private|hidden/)
+  assert.equal((await grep.run({...args,pattern:'event',outputMode:'count'},io)).data.matchedTotal,1)
+  files.set('events.ndjson',JSON.stringify({tags:'x'.repeat(3000)}))
+  const wide=await grep.run({...args,where:[]},io)
+  assert.equal(wide.data.items[0].truncatedInLine,true)
+  assert.equal(wide.data.pageComplete,false)
+})
+test('invalid log filters cannot silently fall back to full-line grep', async () => {
+  const {io}=fixture()
+  for (const invalid of [{fields:[]},{where:['missing']},{logFormat:undefined},{multiline:true},
+    {lineNumbers:false},{beforeContext:1},{outputMode:'definitions'}]) {
+    await assert.rejects(grep.run({pattern:'.',logFormat:'kv',fields:['id'],...invalid},io),{code:'INVALID_ARGUMENT'})
+  }
+  assert.deepEqual(io.reads,[])
+})

@@ -75,7 +75,7 @@ function functionBody(sections) {
     (text.includes('the body of an async TypeScript function') || text.startsWith(ptcHelp))
 }
 
-function capabilities(sections, tools) {
+export function capabilities(sections, tools) {
   const sdk = sections.find(s=>s.name==='tools:sdk')?.text
   if (typeof sdk==='string' && sdk.includes('interface ToolArgsMap {')) {
     const args=sdk.split('interface ToolArgsMap {')[1].split('\n}\n\n')[0]
@@ -84,20 +84,19 @@ function capabilities(sections, tools) {
   return new Set((Array.isArray(tools) ? tools : []).map(t=>t?.name))
 }
 
-export function workflow(sections, tools) {
-  const names=capabilities(sections,tools)
+export function workflow(sections, tools, names=capabilities(sections,tools)) {
   const lines=[]
   const has=(...keys)=>keys.every(k=>names.has(k))
   const any=(...keys)=>keys.some(k=>names.has(k))
   const ptc=functionBody(sections)
   if (has('grep','read')) {
-    lines.push('复用已确认的完整路径，位置已知直接 read。同范围多关键词合并为一次 grep（如 A|B，字面量先转义）。按文件和行号去重，合并相邻窗口，远处分段。首读命中前后各 3 行，覆盖不足再扩。')
-    if (ptc) lines.push('一次 run_code 串起搜索和读取。独立只读每批最多 4 项，Promise.allSettled 留下失败。回传先取少量行号和片段，长输出附遗漏量。')
+    lines.push('先确认项目根目录，勿把命令 workdir 当成 read 的当前目录。复用完整路径及已读内容。同范围多关键词合并 grep，按文件和行号去重，邻近窗口合读，缺哪段补哪段。')
+    if (ptc) lines.push('用 run_code 串起搜索和读取，独立只读每批最多 4 项，Promise.allSettled 留下失败。长文件按实际末行推进 offset。')
     lines.push('抽样标范围，查全补漏，截断或失败如实说明。')
   } else if (ptc && has('read')) {
     lines.push('多个已知文件按需指定 offset、limit，独立读取每批最多 4 项，保留失败和未读范围。')
   }
-  if (has('todo_write')) lines.push('仅多阶段任务建清单，阶段切换和收尾前用 todo_write 同步完整清单，只勾选已核验项。')
+  if (has('todo_write')) lines.push('多阶段任务用 todo_write 列可验收目标，阶段变更和收尾时同步完整清单，只勾已核验项。')
   if (has('read_image')) lines.push('图片用 read_image，按需选图。')
   if (has('ops_inspect_local_file')) lines.push('需版本或十六进制时用 ops_inspect_local_file。')
   if (has('ops_load_sdk')) {
@@ -106,6 +105,7 @@ export function workflow(sections, tools) {
   }
   if (has('ops_read_files')) lines.push('ops_read_files 逐项查 error 和 nextOffset。有 data.nextIndex 时取 files.slice(data.nextIndex) 继续。')
   if (any('ops_grep','ops_glob')) lines.push('扩展搜索查 data.scanComplete 和 pageComplete。有 continuation 时原查询传此值并省略 offset。')
+  if (has('ops_grep')) lines.push('日志用 ops_grep，传 pattern、logFormat（jsonl 或 kv）、where（key=value 数组）、fields（顶层字段名数组）。核对 items[].line、fields、invalidRows 和截断。')
   if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
   if (any('ops_read_table','ops_read_pdf','ops_read_docx'))
     lines.push('文档核对 data.scanComplete 和 revision。'+(has('ops_read_pdf')?'PDF 只读文字层。':''))
@@ -124,7 +124,7 @@ export function workflow(sections, tools) {
     if (has('ops_bash')) lines.push('ops_bash 只写 Bash，条件用 && 或 if …; then …; fi。仅需复用目录或变量时设 persistent:true。')
   }
   if (any('edit','write','ops_edit_file','ops_write_file','ops_replace','ops_batch','pwsh','bash','ops_bash'))
-    lines.push('最小改动后核对差异，验证目标行为。区分语法检查、测试和实际运行，说明未覆盖项。')
+    lines.push('修错先复现。复用现有校验，避免重复遍历和整文件重写。核对差异，区分语法检查、测试与实际运行，列出未验证项。')
   if (!lines.length) return ''
   lines.push('仅用已声明工具，拒绝后不绕过权限。')
   return lines.join('\n')
@@ -140,8 +140,7 @@ export function rewriteGuide(key,text) {
   return rule && fingerprint(text)===rule[0] ? rule[1] : text
 }
 
-export function availableExamples(sections,tools) {
-  const names=capabilities(sections,tools)
+export function availableExamples(sections,tools,names=capabilities(sections,tools)) {
   if (!functionBody(sections)) return []
   const snippets=[]
   if (names.has('read')) snippets.push(inspectRecipe)

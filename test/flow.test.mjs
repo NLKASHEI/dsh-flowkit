@@ -136,3 +136,12 @@ test('meter is per agent, handles interleaved runs and never observes payloads',
   show(first,'on')
   assert.doesNotMatch(show(first),/run_code/)
 })
+
+test('tool guidance distinguishes shell scope and advertises only active log fields',()=>{
+  const names=['grep','read','ops_load_sdk','write']
+  const guide=workflow(sections(names))
+  assert.match(guide,/workdir/)
+  assert.match(guide,/复用现有校验/)
+  assert.doesNotMatch(guide,/logFormat/)
+  assert.match(workflow(sections([...names,'ops_grep'])),/logFormat.*invalidRows/)
+})

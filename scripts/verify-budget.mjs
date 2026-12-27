@@ -47,6 +47,13 @@ async function verify(withStore) {
       append(type,data) { events.push({type,data});return {seq:events.length} }}}
     const disabled = new WeakSet()
     const stats = mountBudget(ctx,{},disabled)
+    const marked = [], sourceBatches = []
+    ctx.on('tools/result',exec=>{
+      if (exec.parent === undefined) {
+        marked.push(stats.wasPreview(exec))
+        sourceBatches.push(stats.isSourceBatch(exec))
+      }
+    })
     let n = 0
     async function run(fn) {
       program = fn
@@ -101,10 +108,45 @@ async function verify(withStore) {
     const saved = stats(agent)
     assert.deepEqual(saved,{count:1,before:source.length,after:text.length,saved:source.length-text.length})
     assert.equal(readdirSync(spill,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).length,2)
+    assert.deepEqual(marked,[true,...marked.slice(1).map(()=>false)])
+    assert(!sourceBatches.some(Boolean))
+
+    // Exercise the actual native read return schema, independently of the
+    // order in which parallel reads settle. No filenames go into the notice.
+    const files=Array.from({length:24},(_,id)=>{
+      const path='doc-'+id+(id%2?'.md':'.mjs')
+      const body=Array.from({length:24},(_,i)=>('const n'+i+' = '+id+';').padEnd(31,' ')).join('\n')
+      return {path,body,header:'--- '+path+' ---\n'}
+    })
+    const material=n=>files.slice(0,n).map(f=>f.header+f.body).join('\n\n')
+    files[0].body+='//'.padEnd(11140-material(14).length,'x')
+    for (const f of files) writeFileSync(join(root,f.path),f.body)
+    const print=n=>async tools=>(await Promise.all(files.slice(0,n).map(async f=>{
+      const response=await tools.read({file_path:f.path})
+      return f.header+response.lines.map(l=>l.text).join('\n')
+    }))).join('\n\n')
+    const kept=(await run(print(14))).content[0].text
+    assert.equal(kept.length,11140)
+    assert.equal(kept,material(14))
+    assert.equal(marked.at(-1),false)
+    assert.equal(sourceBatches.at(-1),true)
+    const large=await run(print(24))
+    const cut=large.content[0].text
+    assert.equal(large.value.result,material(24))
+    assert.equal(marked.at(-1),true)
+    assert.equal(sourceBatches.at(-1),true)
+    assert(cut.length<=13000 && cut.includes('整文件省略'))
+    const lookup=JSON.parse(cut.match(/await tools\.read\((\{.*?\})\)/)[1])
+    const firstFile=(await run(tools=>tools.read(lookup))).value.result
+    assert.equal(firstFile.lines[0].text,material(24).split('\n')[lookup.offset-1])
+    assert.match(firstFile.lines[0].text,/^--- doc-/)
+    assert.equal(stats(agent).count,2)
+    assert.equal(readdirSync(spill,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).length,3)
     stats.reset(agent)
     assert.equal(stats(agent).count,0)
     console.log(JSON.stringify({executor:'PtcExecutor',runtime:'deterministic',spill:'LocalSpillStore',
-      recovery:'native read',range:[hint.offset,hint.limit],...saved}))
+      recovery:'native read',range:[hint.offset,hint.limit],...saved,
+      kept:kept.length,bundle:[large.value.result.length,cut.length]}))
   } finally {
     process.chdir(original)
     try {if(ctx) await ctx.fiber.dispose()} finally {rmSync(root,{recursive:true,force:true,maxRetries:3})}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { apply } from '../src/index.mjs'
-import { planPreview, mountBudget } from '../src/budget.mjs'
+import { planPreview, mountBudget, sourceRead } from '../src/budget.mjs'
 
 test('budget preserves complete numbered lines and gives an exact first page for recovery', () => {
   const rows = Array.from({length:410}, (_,i)=>'sample.ts:'+(i+1)+': 示例文本 🐋 '+'.'.repeat(i%32))
@@ -37,6 +37,54 @@ test('budget disabled mounts no listeners; counters are independent snapshots', 
   assert.deepEqual(stats(agent),{count:0,before:0,after:0,saved:0})
   stats.reset(agent)
   assert.equal(stats(agent).saved,0)
+})
+
+function sources(n, ext='mjs') {
+  return Array.from({length:n},(_,k)=>{
+    const path='src/code-'+k+'.'+ext
+    const lines=Array.from({length:24},(_,i)=>({number:i+1,text:('const line'+i+' = '+k+';').padEnd(31,' ')}))
+    const read={path,offset:1,totalLines:lines.length,lines}
+    return {read,doc:sourceRead(read),text:'--- '+path+' ---\n'+lines.map(l=>l.text).join('\n')}
+  })
+}
+
+test('short multi-source returns survive; single reads, logs and incomplete reads remain capped',()=>{
+  const files=sources(14)
+  const text=files.map(f=>f.text).join('\n\n')
+  assert(text.length>11000 && text.length<11500)
+  assert.equal(planPreview(text,files.map(f=>f.doc)),undefined)
+  assert(planPreview(text,[files[0].doc]))
+  assert(planPreview(text,[files[0].doc,files[0].doc]))
+  assert.equal(sources(1,'log')[0].doc,undefined)
+  assert.equal(sourceRead({...files[0].read,offset:2}),undefined)
+  assert.equal(sourceRead({...files[0].read,totalLines:30}),undefined)
+  const {path,offset,totalLines,lines}=files[0].read
+  const inspected={path,offset,lineCount:totalLines,view:'text',items:lines.map(l=>({line:l.number,text:l.text}))}
+  assert.deepEqual(sourceRead(inspected),files[0].doc)
+  assert.equal(sourceRead({...inspected,view:'hex'}),undefined)
+  assert.equal(sourceRead({...inspected,truncated:true}),undefined)
+  assert(!JSON.stringify(files[0].doc).includes('code-0'))
+})
+
+test('reordered source reads yield complete file cuts with exact, numeric-only recovery ranges',()=>{
+  const files=sources(24)
+  const docs=files.map(f=>f.doc).reverse()
+  const numbered=files.map(({read})=>'===== '+read.path+' =====\n'+read.lines.map(l=>l.number+'\t'+l.text).join('\n')).join('\n')
+  assert.match(planPreview(numbered,docs).files,/^\d+=/)
+  for(const sep of ['\n','\r\n']) {
+    const text=files.map(f=>f.text).join('\n\n').replaceAll('\n',sep)
+    const plan=planPreview(text,docs)
+    assert.match(plan.files,/^\d+=\d+–\d+(、\d+=\d+–\d+)*$/)
+    const rows=text.split(sep)
+    for(const item of plan.files.split('、')) {
+      const [id,a,b]=item.split(/[=–]/).map(Number)
+      assert.equal(rows.slice(a-1,b).join('\n'),files[id-1].text)
+    }
+    assert.equal(rows.slice(plan.first-1,plan.last).join(sep)+sep,text.slice(plan.end,plan.start))
+    assert(plan.end+text.length-plan.start+1024<=13000)
+    assert.equal(planPreview(text.replace('const line1','modified'),docs).files,undefined)
+    assert.equal(planPreview(text.replace('code-0.mjs','forged.mjs'),docs).files,undefined)
+  }
 })
 
 test('preview is independently switchable and limited to interactive root agents',async()=>{

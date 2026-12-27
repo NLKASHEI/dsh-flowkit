@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-lean",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "description": "DSH 工作流与工具提示词优化。实时进度、按需工具、会话 Bash 和验证提醒。",
   "author": "NLKASHEI",
   "license": "MIT",

@@ -4,9 +4,9 @@ import {monitor} from '../src/session.mjs'
 import {apply} from '../src/index.mjs'
 
 const user = text => ({role:'user',source:{kind:'user'},content:[{type:'text',text}]})
-function harness(config={}) {
-  const hooks={}, agent={session:{}}, stats=new WeakMap([[agent,{root:true}]]), disabled=new WeakSet()
-  const {prepare,meters}=monitor({on:(k,fn)=>hooks[k]=fn}, config, disabled, stats)
+function harness(config={},caps={todo:true},budget) {
+  const hooks={}, agent={session:{}}, stats=new WeakMap([[agent,{root:true,...caps}]]), disabled=new WeakSet()
+  const {prepare,meters}=monitor({on:(k,fn)=>hooks[k]=fn}, config, disabled, stats,budget)
   const emit=(type,data,time=0)=>hooks['session/event'](agent.session,{type,data:{turn:1,...data},time})
   const step=(step,time,request,turn=1)=>prepare({agent,step,turn},request?[user(request)]:[],time)
   function call(step, time, text='', working=true) {
@@ -154,4 +154,55 @@ test('failed parallel children and their failing wrapper coalesce into one path 
   assert.doesNotMatch(text,/非零退出|script\.js/)
   assert.equal(h.meter().paths,1)
   assert.equal(h.meter().errors,5)
+})
+
+test('complex requests get one early, capability-scoped plan and log hint',()=>{
+  const h=harness({},{todo:true,logTool:true})
+  const task='复现并修复日志 secret.log 中的问题，补回归测试'
+  const hint=h.step(1,0,task).content[0].text
+  assert.match(hint,/todo_write/)
+  assert.match(hint,/ops_load_sdk/)
+  assert.doesNotMatch(hint,/secret/)
+  assert.equal(h.step(2,1,task),undefined)
+  assert.equal(h.meter().plans,1)
+  assert.equal(h.meter().logs,1)
+  assert.equal(harness({flow:false}).step(1,0,task),undefined)
+  assert.equal(harness().step(1,0,'静默运行，'+task),undefined)
+  assert.equal(harness().step(1,0,'不要列清单，重构多个模块'),undefined)
+  assert.equal(harness().step(1,0,'修复标题错字'),undefined)
+  assert.doesNotMatch(harness({},{}).step(1,0,task).content[0].text,/todo_write|ops_/)
+  assert.doesNotMatch(harness().step(1,0,'只讨论'+task).content[0].text,/todo_write|ops_/)
+})
+test('repeated reads are advisory and discarded on writes or incomplete displays',()=>{
+  const read={path:'secret.js',offset:1,totalLines:5,lines:[{number:1,text:'sensitive'}]}
+  for(const mode of ['repeat','write','preview','spill']){
+    const h=harness({}, {}, {wasPreview:()=>mode==='preview'})
+    h.step(1,0,'check')
+    h.call(1,0)
+    h.result('read',read)
+    if(mode==='write') h.result('write')
+    h.tool({agent:h.agent,name:'run_code',callId:'a'},{})
+    if(mode==='spill') h.emit('tool/result',{message:{content:[{text:'Full formatted result stored at: temp'}]}})
+    assert.equal(h.step(2,1),undefined)
+    h.call(2,2)
+    h.result('read',read)
+    const hint=h.step(3,3)
+    if(mode==='repeat') {
+      assert.match(hint.content[0].text,/offset=2/)
+      assert.doesNotMatch(hint.content[0].text,/secret|sensitive/)
+      assert.equal(h.meter().repeats,1)
+    } else assert.equal(hint,undefined)
+  }
+})
+test('large direct output is flagged but intentionally preserved source is quiet',()=>{
+  const h=harness({}, {}, {isSourceBatch:exec=>exec.callId==='a'})
+  h.step(1,0,'inspect')
+  for(const [i,callId] of ['a','b'].entries()) {
+    h.call(i+1,1)
+    h.tool({agent:h.agent,name:'run_code',callId},{})
+    h.emit('tool/result',{message:{toolCallId:callId,content:[{text:'x'.repeat(11140)}]}})
+    const hint=h.step(i+2,2)
+    if(!i) assert.equal(hint,undefined)
+    else assert.match(hint.content[0].text,/回传过大/)
+  }
 })

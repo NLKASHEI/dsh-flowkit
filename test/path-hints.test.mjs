@@ -28,6 +28,7 @@ test('one directory check, then one stronger hint for a known basename, never re
 test('recognize explicit filesystem errors without interpreting an empty search, bad offset or permission failure',()=>{
   for (const error of [
     failure('系统找不到指定的路径。'), failure('os error 2'), failure('No such file or directory'),
+    failure('Error: cannot read "D:\\project\\file.md": not found','FS_NOT_FOUND'),
     failure('open failed','ENOENT'), failure('ENOENT: open'), failure('cannot read "a": not found','FS_NOT_FOUND'),
     {isError:true,error:{message:'cannot read "a": not found'}},
   ]) {
@@ -46,6 +47,110 @@ test('recognize explicit filesystem errors without interpreting an empty search,
   h.observe(grep('a'),{value:{matches:[{path:'a',line:'ENOENT'}]}})
   h.observe({name:'ops_grep',arguments:{path:'a'}},{value:{status:'rejected',error:{code:'ENOENT'}}})
   assert.equal(h.take(),'')
+})
+
+const page = (offset=1,count=10,totalLines=50,extra={}) => ({value:{
+  path:'/repo/private.js',offset,totalLines,
+  lines:Array.from({length:count},(_,i)=>({number:offset+i,text:'SECRET '+(offset+i)})),...extra,
+}})
+const see = (h,...args) => h.observe(read('private.js'),page(...args))
+
+test('read coverage is per turn, uses returned line numbers and never prints file data',()=>{
+  const h=pathHints()
+  see(h)
+  assert.equal(h.takeRepeat(),'')
+  h.observe({name:'run_code'},{value:{}})
+  see(h,2,9)
+  assert.equal(h.take(),'')
+  const text=h.takeRepeat()
+  assert.match(text,/offset=11\b/)
+  assert.doesNotMatch(text,/SECRET|private|repo/)
+  see(h)
+  see(h)
+  assert.equal(h.takeRepeat(),'')
+  const other=pathHints()
+  see(other,1,5,5)
+  assert.equal(other.takeRepeat(),'')
+  see(other,1,5,5)
+  assert.match(other.takeRepeat(),/复用/)
+})
+
+test('partial overlap with any new lines, verification, changes and advancement are not repeats',()=>{
+  for (const args of [[2,10],[5,2],[11,10],[1,10,51],[1,10,50,{revision:'new'}],[1,10,50,{path:'/elsewhere/private.js'}]]) {
+    const h=pathHints()
+    see(h)
+    see(h,...args)
+    assert.equal(h.takeRepeat(),'')
+  }
+  for (const text of ['changed', 'SECRET... (line truncated to 7 chars)']) {
+    const h=pathHints(), result=page()
+    see(h)
+    result.value.lines[1].text=text
+    h.observe(read('private.js'),result)
+    assert.equal(h.takeRepeat(),'')
+  }
+  const h=pathHints()
+  see(h)
+  see(h)
+  see(h,11)
+  assert.equal(h.takeRepeat(),'')
+  see(h)
+  assert.match(h.takeRepeat(),/offset=21\b/)
+})
+
+test('previews, writes, commands, failures and validation reset buffered and pending reads',()=>{
+  for(const name of ['preview','edit','apply_patch','ops_replace','ops_stat','pwsh','ops_bash','write','failed']) {
+    const h=pathHints()
+    see(h)
+    see(h)
+    if (name==='preview') h.preview()
+    else if (name==='failed') h.observe(read('other'),failure('bad offset'))
+    else h.observe({name},{value:{}})
+    see(h)
+    assert.equal(h.takeRepeat(),'',name)
+  }
+})
+
+test('changing working directory drops stale same-name evidence and read coverage',()=>{
+  const h=pathHints()
+  const cd=(cwd,args={})=>h.observe({name:'working_directory',arguments:args},{value:{cwd}})
+  cd('/old')
+  see(h)
+  h.observe(grep('public/script.js'),{value:{matches:[]}})
+  cd('/new',{cd:'/new'})
+  see(h)
+  assert.equal(h.takeRepeat(),'')
+  assert.equal(h.observe(grep('script.js'),linux),true)
+  const text=h.take()
+  assert.match(text,/工作目录/)
+  assert.doesNotMatch(text,/同名|old|new|script/)
+})
+
+test('a second pass over 7 of 14 files coalesces, without retaining an unbounded history',()=>{
+  const visit=(h,index,count=10)=>see(h,1,count,count,{path:'/repo/file'+index+'.js'})
+  const h=pathHints()
+  for (let i=0;i<14;i++) visit(h,i)
+  assert.equal(h.takeRepeat(),'')
+  for (let i=0;i<7;i++) visit(h,i)
+  assert.match(h.takeRepeat(),/复用/)
+  assert.equal(h.takeRepeat(),'')
+  for (const [files,lines] of [[33,10],[17,2000]]) {
+    const bounded=pathHints()
+    for (let i=0;i<files;i++) visit(bounded,i,lines)
+    visit(bounded,0,lines)
+    assert.equal(bounded.takeRepeat(),'')
+    visit(bounded,files-1,lines)
+    assert.match(bounded.takeRepeat(),/复用/)
+  }
+})
+
+test('relative read of a missing README points to the working directory and known nested evidence',()=>{
+  const h=pathHints()
+  h.observe({name:'glob'},{value:{paths:['nested/README.md']}})
+  assert.equal(h.observe(read('./README.md'),linux),true)
+  const text=h.take()
+  assert.match(text,/同名.*工作目录/)
+  assert.doesNotMatch(text,/README|nested/)
 })
 
 test('success of a retry clears pending guidance, independent of event order for a different matching path',()=>{
