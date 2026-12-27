@@ -1,4 +1,5 @@
 import { monitor, progressText, scopeText } from './session.mjs'
+import { mountBudget } from './budget.mjs'
 import { mountProgress } from './client-state.mjs'
 import manifest from '../package.json' with {type:'json'}
 import { writeFileSync } from 'node:fs'
@@ -45,7 +46,7 @@ function rootConversation(original, context) {
 
 const count = sections => sections.reduce((n,s)=>n+(typeof s.text==='string'?s.text.length:0),0)
 
-function command(ctx, stats, disabled, tracker, api) {
+function command(ctx, stats, disabled, tracker, api, budget) {
   if (typeof ctx.inject !== 'function') return
   ctx.inject(['commands'], child => {
     child.commands.register({
@@ -55,10 +56,15 @@ function command(ctx, stats, disabled, tracker, api) {
         const key=rawInput.trim()
         if (key==='bash') return {kind:'success',text:(api.status?.(agent)??'扩展工具尚未就绪。')+
           '\n需要跨调用保留目录和变量时，让助手使用 ops_bash 的 persistent:true。用 /lean reset 关闭 Bash 并清空按需工具、临时引用和计划。'}
-        if (key==='reset') return api.reset ? api.reset(agent,true).then(()=>({kind:'success',text:'本会话的 Bash 和临时状态已清空。'})) : {kind:'error',text:'扩展工具尚未就绪。'}
+        if (key==='reset') {
+          tracker.reset(agent)
+          budget.reset(agent)
+          return Promise.resolve(api.reset?.(agent,true)).then(()=>({kind:'success',text:'本会话的临时状态和统计已清空。'}))
+        }
         if (key==='off' || key==='on') {
           if (key==='off') {disabled.add(agent); api.reset?.(agent,true).catch(e=>ctx.logger?.warn?.(e.message))}
           else disabled.delete(agent)
+          budget.reset(agent)
           stats.delete(agent)
           tracker.reset(agent)
           return {kind:'success',text:'本会话后续请求的提示词优化已'+(key==='off'?'关闭。':'开启。')+'权限和历史记录保持原样。'}
@@ -72,11 +78,13 @@ function command(ctx, stats, disabled, tracker, api) {
         if (key && key!=='status') return {kind:'error',text:'支持 /lean、/lean examples、/lean bash、/lean reset、/lean on、/lean off。'}
         if (disabled.has(agent)) return ok('本会话已关闭优化。使用 /lean on 恢复。')
         if (!data) return ok('插件已加载，尚未组装本会话的下一次请求。')
-        const m=tracker.meters.get(agent)
+        const m=tracker.meters.get(agent), b=budget(agent)
         const usage=m ?
           '\n本会话已完成 run_code '+m.runs+' 次，子调用 '+m.nested+' 次（其中读文件 '+m.reads+' 次），单次最多 '+m.peak+' 个子调用。其他直接调用 '+m.direct+' 次，错误结果共 '+m.errors+' 个。'+
           '扩展失败 '+m.failed+' 次，命令异常 '+m.exits+' 次。'+
-          '\n顶层工具回传 '+m.chars+' 字符。进度提醒 '+m.reminders+' 次，带可见正文的工具步骤 '+m.reports+' 次。' : ''
+          '\n顶层工具回传 '+m.chars+' 字符。进度提醒 '+m.reminders+' 次，带可见正文的工具步骤 '+m.reports+' 次。'+
+          '\n合并汇报提醒 '+m.pace+' 次，路径纠错提醒 '+m.paths+' 次，清单核对提醒 '+m.todoChecks+' 次。'+
+          (b.count ? '只读预览 '+b.count+' 次，少回传 '+b.saved+' 字符。' : '') : ''
         return ok('最近一次组装的提示词段共 '+data.before+' → '+data.after+' 字符，'+
           '净变化 '+(data.after-data.before)+'。计量在变量展开前，仅供比较。'+
           '\n工具声明 '+data.sdkBefore+' → '+data.sdkAfter+' 字符。可用 /lean examples 查看示例。'+usage+(api.status?'\n'+api.status(agent):''))
@@ -88,12 +96,13 @@ function command(ctx, stats, disabled, tracker, api) {
 export function apply(ctx, config = {}) {
   if (config.enabled === false) return
   const stats=new WeakMap(), disabled=new WeakSet()
+  const budget=mountBudget(ctx,config,{has:agent=>disabled.has(agent)||!stats.get(agent)?.root})
   const tracker=monitor(ctx,config,disabled,stats)
   mountProgress(ctx,config)
   const api=mountTools(ctx,disabled,config)
   const flow=config.flow!==false
   let lastInput, lastResult
-  if (config.compact !== false || config.progress !== false || flow) {
+  if (config.compact !== false || config.progress !== false || config.budget !== false || flow) {
     ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
       const original = await next()
       const agent=context?.agent
@@ -150,7 +159,7 @@ export function apply(ctx, config = {}) {
       return messages.some((m,i)=>m!==result.messages[i]) ? {...result,messages} : result
     })
   }
-  if (config.command!==false && typeof ctx.inject==='function') command(ctx,stats,disabled,tracker,api)
+  if (config.command!==false && typeof ctx.inject==='function') command(ctx,stats,disabled,tracker,api,budget)
   ctx.logger?.info?.('dsh-prompt-lean '+manifest.version+' ready')
   // Only the standalone desktop install has this versioned directory layout.
   // Keep one local receipt for --status, with no prompts, paths or account data.

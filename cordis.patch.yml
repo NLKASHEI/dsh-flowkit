@@ -7,3 +7,4 @@
         progress: true
         flow: true
         compat: true
+        budget: true

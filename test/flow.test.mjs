@@ -21,6 +21,8 @@ test('only offer recipes that match the active tools and program mode',()=>{
   assert.equal(workflow(sections(['grep'])), '')
   assert.doesNotMatch(workflow(sections(['read','grep'],'REPL')),/run_code|pwsh/)
   assert.match(workflow(full),/allSettled/)
+  assert.doesNotMatch(workflow(full),/todo_write/)
+  assert.match(workflow(sections(['todo_write'])),/todo_write.*完整清单/)
   assert.doesNotMatch(workflow(sections(['read','edit'])),/grep|allSettled|pwsh/)
 })
 test('search deduplicates, limits the sample and retains partial failures',async()=>{

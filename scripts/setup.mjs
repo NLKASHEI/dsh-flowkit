@@ -8,9 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const args = process.argv.slice(2)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dirArg = args.find(v=>v.startsWith('--profile='))
-const flags = new Set(['--install','--status','--remove','--no-progress','--no-approval','--no-compact','--no-flow','--no-compat'])
+const options = ['compact','approval','progress','flow','compat','budget']
+const flags = new Set(['--install','--status','--remove',...options.map(opt=>'--no-'+opt)])
 if (args.some(v=>!flags.has(v) && v!==dirArg) || args.filter(v=>['--install','--status','--remove'].includes(v)).length>1)
-  throw Error('Usage: node scripts/setup.mjs [--install|--status|--remove] [--profile=PATH] [--no-progress] [--no-approval] [--no-compact] [--no-flow] [--no-compat]')
+  throw Error('Usage: node scripts/setup.mjs [--install|--status|--remove] [--profile=PATH] [--no-progress] [--no-approval] [--no-compact] [--no-flow] [--no-compat] [--no-budget]')
 const profile = realpathSync(dirArg ? dirArg.slice(10) : join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'profiles', 'desktop'))
 if (!existsSync(join(profile, 'cordis.yml'))) throw Error('Missing cordis.yml in ' + profile)
 const patch = join(profile,'cordis.patch.yml')
@@ -40,7 +41,7 @@ const url = pathToFileURL(join(install,'src/index.mjs')).href
 const exact = files.every(([k,v])=>existsSync(join(install,k)) && readFileSync(join(install,k)).equals(v))
 const option = key => !args.includes('--no-'+key)
 const entry = [start, '- insert:', '    - id: dsh-prompt-lean', '      name: '+JSON.stringify(url),
-  '      config:', ...['compact','approval','progress','flow','compat'].map(key=>'        '+key+': '+option(key)),end].join(nl)
+  '      config:', ...options.map(key=>'        '+key+': '+option(key)),end].join(nl)
 const view = { profile, managedByDSH, entryPresent:prev.includes('dsh-prompt-lean'), managed, currentSource:exact && prev.includes(url), id }
 if (!args.includes('--install') && !args.includes('--remove')) {
   if (view.currentSource) {
@@ -60,9 +61,9 @@ let before = prev, after = ''
 if (managed) {
   const block=prev.slice(beginAt,endAt+end.length)
   const lines=block.split(/\r?\n/)
-  if (![9,10,11].includes(lines.length) || (lines.length===11 && !/^        compat: (true|false)$/.test(lines[9])) || (lines.length>=10 && !/^        flow: (true|false)$/.test(lines[8])) || lines[1]!=='- insert:' || lines[2]!=='    - id: dsh-prompt-lean' ||
+  if (lines.length<9 || lines.length>6+options.length || lines[1]!=='- insert:' || lines[2]!=='    - id: dsh-prompt-lean' ||
       !/^      name: "file:.*\/dsh-prompt-lean\/[0-9a-f]+\/src\/index\.mjs"$/.test(lines[3]) ||
-      lines[4]!=='      config:' || !['compact','approval','progress'].every((k,i)=>['true','false'].some(b=>lines[i+5]==='        '+k+': '+b)))
+      lines[4]!=='      config:' || !options.slice(0,lines.length-6).every((k,i)=>['true','false'].some(b=>lines[i+5]==='        '+k+': '+b)))
     throw Error('Managed block has been edited. Refusing to replace it.')
   before=prev.slice(0,beginAt)
   after=prev.slice(endAt+end.length).replace(/^\r?\n/,'')

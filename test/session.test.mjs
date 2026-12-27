@@ -15,10 +15,10 @@ function harness(config={}) {
     emit('assistant/message',{step,message:{content}},time)
   }
   const result=(name,value={},isError=false)=>hooks['tools/result']({agent,name,parent:{}},{value,isError})
-  return {step,call,result,emit,stats,agent,disabled,meter:()=>meters.get(agent)}
+  return {step,call,result,emit,stats,agent,disabled,tool:hooks['tools/result'],meter:()=>meters.get(agent)}
 }
 
-test('29 silent tool steps get four spaced reminders, not 29, and no final wakeup',()=>{
+test('29 silent tool steps get three elapsed-time reminders, not 29, and no final wakeup',()=>{
   const h=harness(),at=[]
   h.step(1,0,'检查并修复')
   for(let i=1;i<=29;i++) {
@@ -30,8 +30,8 @@ test('29 silent tool steps get four spaced reminders, not 29, and no final wakeu
       at.push(i+1)
     }
   }
-  assert.deepEqual(at,[5,12,19,26])
-  assert.equal(h.meter().reminders,4)
+  assert.deepEqual(at,[7,16,25])
+  assert.equal(h.meter().reminders,3)
   h.call(30,156000,'done',false)
   assert.equal(h.step(31,250000),undefined)
   h.emit('turn/end',{})
@@ -45,7 +45,8 @@ test('visible text resets silence and elapsed time works even for a single slow 
     assert.equal(h.step(i+1,i*5000),undefined)
   }
   h.call(5,21000)
-  assert.ok(h.step(6,45001))
+  assert.equal(h.step(6,45001),undefined)
+  assert.ok(h.step(6,60001))
   assert.equal(h.meter().reports,1)
   assert.equal(h.meter().reminders,1)
 })
@@ -89,4 +90,68 @@ test('disabled features and noninteractive agents never get extra messages',asyn
     const request={kind:'enter',messages:[user('先评估可行性')]}
     assert.equal(await hooks['agent/pre-step']({agent,turn:1,step:1},async()=>request),request)
   }
+})
+
+test('merge advice is rate-limited and yields to user cadence',()=>{
+  for (const request of ['检查','每一步都汇报','每5秒报告进度','静默运行']) {
+    const h=harness(), at=[]
+    h.step(1,0,request)
+    for (let i=1;i<=30;i++) {
+      h.call(i,3000*i,'消息')
+      const item=h.step(i+1,3000*i)
+      if (item) {
+        assert.match(item.content[0].text,/连续汇报/)
+        at.push(i)
+      }
+    }
+    assert.deepEqual(at,request==='检查' ? [2,22] : [])
+    assert.equal(h.meter().pace,at.length)
+    assert.equal(h.meter().reports,30)
+    assert.equal(h.meter().reminders,0)
+  }
+})
+
+test('todo snapshots expire on completion or turn change, no invented status',()=>{
+  for (const flow of [true,false]) {
+    const h=harness({flow,progress:false}), at=[]
+    const write=status=>h.emit('todo/write',{turn:undefined,todos:status.map(status=>({status,content:'sensitive'}))},5000)
+    h.step(1,0,'go')
+    for(let i=1;i<=32;i++) {
+      h.call(i,5000*i)
+      if (i===1) write(['completed','in_progress','pending'])
+      const item=h.step(i+1,5000*i)
+      if (item) {
+        assert.match(item.content[0].text,/仍有 2 项.*todo_write/)
+        assert.doesNotMatch(JSON.stringify(item),/sensitive/)
+        at.push(i)
+      }
+    }
+    assert.deepEqual(at,flow?[7,13]:[])
+    assert.equal(h.meter().todoChecks,at.length)
+    write(['pending'])
+    write(['completed'])
+    h.call(33,170000)
+    h.call(34,210000)
+    assert.equal(h.step(35,210000),undefined)
+    write(['pending'])
+    h.emit('turn/end',{})
+    h.step(1,220000,'go',2)
+    h.emit('assistant/message',{turn:2,step:2,message:{content:[{type:'tool-call'}]}},330000)
+    assert.equal(h.step(3,330001,undefined,2),undefined)
+  }
+})
+
+test('failed parallel children and their failing wrapper coalesce into one path hint',()=>{
+  const h=harness(), {agent}=h
+  h.step(1,0,'go')
+  h.call(1,1000)
+  h.tool({agent,name:'grep',parent:{},arguments:{path:'public/script.js'}},{value:{matches:[]}})
+  for(let i=0;i<4;i++) h.tool({agent,name:'grep',parent:{},arguments:{path:'script.js'}},
+    {isError:true,error:{message:'os error 2'}})
+  h.tool({agent,name:'run_code'},{isError:true})
+  const text=h.step(2,3000).content[0].text
+  assert.match(text,/同名/)
+  assert.doesNotMatch(text,/非零退出|script\.js/)
+  assert.equal(h.meter().paths,1)
+  assert.equal(h.meter().errors,5)
 })

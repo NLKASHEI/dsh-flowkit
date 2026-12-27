@@ -2,6 +2,13 @@
 
 为 DeepSeek Harness 的 TypeScript PTC 会话提供实时工具进度、按需工具和更短的工具说明。支持 **DSH NEXT 桌面版**，在 Windows、DSH NEXT 2.0.22-next（内核 0.2.2-rc.1）和 Git for Windows 下验证。
 
+## 3.0.2 长任务
+
+- **合并汇报**。长任务先说计划，普通进展约 45 秒合并一次。首次持续 30 秒没有正文，此后间隔 45 秒，在下一次工具步骤前提醒。短时间连发则每分钟最多提醒一次合并。关键阻碍、用户指定的节奏和静默要求优先。模型决定是否写正文，插件不删除消息。
+- **核对路径**。文件缺失时提醒核对父目录，若本轮成功结果里有同名项，再给针对性提示。只在本轮内存中比较路径摘要，不自动改路径、拦截或重试。
+- **只读预览**。主对话的 `run_code` 只调用支持的只读工具时，超过 8,000 字符的多行纯文本可在工具卡和模型上下文中显示首尾、遗漏行范围与取回方法。全文额外写入 DSH 的本地暂存区，按提示用 `read` 分段读取，沿用宿主权限、行长限制和清理策略。含写入、命令、工具报错、图片、结构化返回或缺少暂存服务时，沿用宿主行为。
+- **核对清单**。已有未完成项且至少 30 秒未更新时，按实际工具步骤提醒同步。同一份清单最多提醒两次，不自动勾选，不唤醒已结束的任务。输入 `/lean` 查看各类提醒、预览次数及节省的字符数。
+
 ## 3.0.1 命令执行
 
 - `ops_bash` 只接受 Bash。发现明显混入的 PowerShell 条件块、赋值或常见命令时，在执行前提示改用 `pwsh` 或改写语法。命令前半段也不会运行。不会自动改用其他工具重试。该检查仅针对 command，不解析脚本文件或任意嵌套语法。
@@ -11,21 +18,20 @@
 ## 3.0 使用体验
 
 - **看进度**。运行工具时，输入框附近会显示当前活动、脚本组数、已返回的工具数和宿主报错。并行子调用分别计数，脚本外层单列。结束或取消后自动收起。不请求额外模型，不展示命令、文件路径或工具输出。
-- **看汇报**。主对话连续 4 个工具步骤没有正文，或经过 30 秒，插件会在下一次模型请求前提醒它汇报。后续提醒间隔为 7 步或 45 秒，出现正文后重新计时。单个长命令执行中由进度栏显示状态。模型仍决定是否写正文和采用哪种语言。
-- **控制范围**。咨询和执行分开处理。对明确的可行性提问，提示模型先只读核查。对同范围重复搜索、大量回传或工具失败，每类每轮最多追加一次针对性指引。提示不替代权限控制，需要强制限制写入时请使用宿主的只读模式。
+- **控制范围**。咨询和执行分开处理。对明确的可行性提问，提示模型先只读核查。对同范围重复搜索、大量回传或其他工具失败，每类每轮最多追加一次针对性指引。提示不替代权限控制，需要强制限制写入时请使用宿主的只读模式。
 - **核实结果**。提示模型按实际覆盖范围区分语法、行为测试与实际运行。输入 `/lean` 可分别查看提醒次数、带可见正文的工具步骤、回传字符数和异常。宿主报错、扩展失败、命令异常分别计数。已返回不代表验证成功。
 
 日常挂载 4 个接口，需要时从 16 个扩展接口中加载。保留宿主的工具注册、文件版本检查、后台作业和审批策略。按 OPS 0.5.7 公开的接口约定独立实现，无需安装 OPS。
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.1](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.1)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.2](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.2)。
 
 ~~~text
-github:NLKASHEI/dsh-prompt-lean#v3.0.1
+github:NLKASHEI/dsh-prompt-lean#v3.0.2
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.1`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.1/dsh-prompt-lean-3.0.1.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.2`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.2/dsh-prompt-lean-3.0.2.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/lean bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -34,7 +40,7 @@ github:NLKASHEI/dsh-prompt-lean#v3.0.1
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `lean-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.1
+dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.2
 ~~~
 
 ## 日常使用
@@ -45,7 +51,7 @@ dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.1
 | --- | --- |
 | `/lean` | 看提示词组装前后的字符数、程序执行次数、子调用数、读文件次数和错误结果 |
 | `/lean bash` | 查看本会话的 Bash 状态和按需接口数量 |
-| `/lean reset` | 停掉本会话持久 Bash，清空按需接口、结果引用及计划。独立的宿主后台作业仍交给 job_kill 管理 |
+| `/lean reset` | 停掉本会话持久 Bash，清空统计、按需接口、结果引用及计划。DSH 管理的暂存文件遵循宿主清理策略。独立的宿主后台作业仍交给 job_kill 管理 |
 | `/lean examples` | 仅展示适用于当前工具集的 TypeScript 示例 |
 | `/lean off` 和 `/lean on` | 停用或恢复当前代理后续步骤的优化和扩展工具。停用同时清除临时状态 |
 
@@ -136,7 +142,7 @@ node scripts/setup.mjs --status
 
 currentSource 表示已安装源码和路径匹配。lastLiveHost 表示仍在运行的进程曾加载该版本。确认扩展功能还可查看 `/lean bash`。宿主可能缓存旧模块，升级时可先完全退出 DSH，再运行安装命令并重开。
 
-可追加 `--no-compat` 关闭 20 个扩展接口，或用 `--no-flow`、`--no-compact`、`--no-approval`、`--no-progress` 分别关闭操作指引、类型复用、审批文案和进度指引。重复安装以本次所选参数为准。运行 `node scripts/setup.mjs --remove` 撤销注册，保留备份和版本目录。
+可追加 `--no-compat` 关闭 20 个扩展接口，用 `--no-budget` 关闭只读预览，或用 `--no-flow`、`--no-compact`、`--no-approval`、`--no-progress` 分别关闭操作指引、类型复用、审批文案和进度指引。重复安装以本次所选参数为准。运行 `node scripts/setup.mjs --remove` 撤销注册，保留备份和版本目录。
 
 ## 验证和维护
 

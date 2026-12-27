@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { pathHints } from './path-hints.mjs'
 
-export const progressText = '工具审批只管权限。长任务先用一句正文说计划，阶段完成、受阻或持续工作时，在下一次工具调用前用用户的语言说清发现和下一步，再继续。思考、工具标题不算汇报。简单任务直接答，尊重静默和格式要求。'
+export const progressText = '工具审批只管权限。长任务先用一句正文说计划，之后约 45 秒合并汇报一次，只说新发现和下一步。其余步骤直接调用工具，勿逐步播报。关键阻碍或需用户决定时及时说明。思考、工具标题不算汇报。简单任务直接答，服从用户指定的频率、静默和格式。'
 export const scopeText = '先分清咨询与执行。仅询问可行性、原因或方案时只读核查并回答，不制作补丁或改文件。明确委托就按范围完成，只有关键歧义才澄清。'
 
 // Model context follows the host's source-attributed snapshot format. No
@@ -13,14 +14,43 @@ function snapshot(text) {
 
 function counters() {
   return {runs:0,nested:0,reads:0,peak:0,direct:0,errors:0,failed:0,exits:0,chars:0,
-    pending:new Map(),reports:0,reminders:0}
+    pending:new Map(),reports:0,reminders:0,pace:0,paths:0,todoChecks:0}
 }
 
-function begin(turn, now) {
-  return {turn,mark:now,last:0,step:0,muted:false,reminded:false,
+function begin(turn, now, meter, flow) {
+  return {turn,meter,step:0,mark:now,paths:flow ? pathHints() : null,
     searches:0,large:false,problem:false,noted:new Set()}
 }
 
+function progressHint(state, now) {
+  if (state.muted) return
+  const elapsed=now-state.mark
+  if (elapsed >= (state.started ? 45000 : 30000)) {
+    state.mark=now
+    state.started=true
+    state.meter.reminders++
+    return '若仍需调用工具，先用一句可见正文汇报新发现和下一步，随后继续。已完成就直接给结论，遵守用户的静默或格式要求。'
+  }
+  if (state.rapid && elapsed<15000 && now>=(state.nextPace??0)) {
+    state.nextPace=now+60000
+    state.meter.pace++
+    return '刚连续汇报过，接下来直接调用工具，普通进展约 45 秒合并一次。关键阻碍、用户另有要求或已完成时照常说明。'
+  }
+}
+
+function todoHint(state, now) {
+  const todo=state.todo
+  if (!todo || todo.checks>=2) return
+  const steps=state.step-todo.step, age=now-todo.time
+  if (steps<2 || age<30000 || (steps<6 && age<45000)) return
+  todo.step=state.step
+  todo.time=now
+  todo.checks++
+  state.meter.todoChecks++
+  return '清单仍有 '+todo.open+' 项未完成。若阶段已变或即将收尾，用 todo_write 同步完整清单，只勾选已核验项。状态未变无需重写。'
+}
+
+const customPace = /每(?:一?步|.{1,10}(?:秒|分钟|次|步)).{0,8}(?:汇报|播报|进度|报告)|(?:report|update).{0,15}every (?:step|\d+)/i
 const silent = /静默|(?:不用|不要|无需|别|不必).{0,8}(?:汇报|播报|报告进度)|只(?:要|给|输出|返回|回复)(?:最终|结果|答案|[ ]?json)|\b(?:silently|no progress (?:updates|reports)|only (?:return|output) (?:the final|json))\b/i
 const feasibility = /(?:我)?(?:要是|如果|假如)(?:我)?想.{0,100}(?:可以|可行|能行|行[吗么不])|(?:只|先)(?:问问|分析|讨论|评估|看看可行性)|(?:可行性如何|是否可行|能否实现|is (?:it|this|that) (?:possible|feasible))/i
 
@@ -36,6 +66,12 @@ export function monitor(ctx, config, disabled, stats) {
     const state = live.get(session)
     if (!state) return
     if (event.type === 'turn/end') return live.delete(session)
+    // Native todo/write is a full session snapshot, without a turn number.
+    if (flow && event.type==='todo/write' && Array.isArray(event.data?.todos)) {
+      const open=event.data.todos.filter(t=>t?.status==='pending'||t?.status==='in_progress').length
+      state.todo=open ? {open,step:state.step,time:event.time,checks:0} : null
+      return
+    }
     if (event.data?.turn !== state.turn) return
     if (event.type === 'tool/result' && Array.isArray(event.data.message?.content)) {
       const chars = event.data.message.content.reduce((n,p)=>n+(p.text?.length??0),0)
@@ -48,8 +84,9 @@ export function monitor(ctx, config, disabled, stats) {
     const working = blocks.some(p=>p.type==='tool-call')
     state.step = working ? event.data.step : 0
     if (working && blocks.some(p=>p.type==='text' && p.text?.trim())) {
-      state.mark = event.time
-      state.last = event.data.step
+      state.rapid=state.reportAt!=null && event.time-state.reportAt<15000
+      state.reportAt=state.mark=event.time
+      state.started=true
       state.meter.reports++
     }
   })
@@ -58,6 +95,7 @@ export function monitor(ctx, config, disabled, stats) {
     const agent = exec?.agent
     if (!agent || typeof agent !== 'object' || disabled.has(agent)) return
     const m = meter(agent), state = live.get(agent.session)
+    const badPath = state?.paths?.observe(exec,result)
     const root = exec.rootCallId ?? exec.callId
     const value = result?.value
     const failed = exec.name?.startsWith('ops_') && ['rejected','conflict','error','unknown'].includes(value?.status)
@@ -66,7 +104,7 @@ export function monitor(ctx, config, disabled, stats) {
     if (result?.isError) m.errors++
     else if (failed) m.failed++
     else if (badExit) m.exits++
-    if (state && (result?.isError || failed || badExit)) state.problem=true
+    if (state && !badPath && (result?.isError || failed || badExit)) state.problem=true
     if (exec.parent !== undefined) {
       m.nested++
       if (exec.name==='read') m.reads++
@@ -92,40 +130,34 @@ export function monitor(ctx, config, disabled, stats) {
     }
     let state=live.get(session)
     if (!state || state.turn!==turn) {
-      state={...begin(turn,now),meter:meter(agent)}
+      state=begin(turn,now,meter(agent),flow)
       live.set(session,state)
     }
     const input=messages.findLast(m=>m?.source?.kind==='user')
     if (input) {
       const text=Array.isArray(input.content) ? input.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : ''
-      state.muted=silent.test(text)
+      state.muted=silent.test(text) || customPace.test(text)
       state.mark=now
-      state.last=step-1
+      state.reportAt=undefined
+      state.started=state.rapid=false
       if (flow && feasibility.test(text)) return snapshot('核对请求范围。若只是询问可行性，给出结论、依据与限制即可。只有用户明确要求执行时才改动。')
       return
     }
     // Only a continuation of actual tool use may get a reminder. A completed
     // step, a rejected request, and a fresh/empty turn can never be restarted.
     if (!state.step || state.step!==step-1) return
-    const hints=[]
-    const gap=state.step-state.last
-    if (progress && !state.muted && gap>0 &&
-        (gap>=(state.reminded?7:4) || now-state.mark>=(state.reminded?45000:30000))) {
-      hints.push('若仍需调用工具，先用一两句可见正文汇报已确认的发现和下一步，随后继续。已完成就直接给结论，遵守用户的静默或格式要求。')
-      state.mark=now
-      state.last=state.step
-      state.reminded=true
-      state.meter.reminders++
-    }
+    const path=state.paths?.take()
+    if (path) state.meter.paths++
+    const hints=[progress && progressHint(state,now),path,todoHint(state,now)].filter(Boolean)
     function once(key,needed,text) {
       if (flow && needed && !state.noted.has(key)) {
         hints.push(text)
         state.noted.add(key)
       }
     }
-    once('search',state.searches>=5,'刚才搜索密集。能合并的同范围关键词用一次正则，独立只读请求限量并行。')
+    once('search',!path && state.searches>=5,'刚才搜索密集。能合并的同范围关键词用一次正则，独立只读请求限量并行。')
     once('large',state.large,'上一步回传过大。后续先在程序内筛选、去重，仅返回关键片段、位置和遗漏范围。')
-    once('check',state.problem,'发现失败或非零退出。核对原因及已生效的改动，修正后针对性复查，按实际验证的版本与范围汇报。')
+    once('check',!path && state.problem,'发现失败或非零退出。核对原因及已生效的改动，修正后针对性复查，按实际验证的版本与范围汇报。')
     state.searches=0
     state.large=state.problem=false
     if (hints.length) return snapshot(hints.join('\n'))

@@ -81,10 +81,10 @@ try {
   assert.equal(initial.messages.at(-1).source.kind,'dsh-prompt-lean')
   for(let i=1;i<=4;i++){
     emit({type:'assistant/message',time:Date.now(),
-      data:{turn:2,step:i,message:{content:[{type:'tool-call'}]}}})
+      data:{turn:2,step:i,message:{content:[{type:'text',text:'进度'},{type:'tool-call'}]}}})
     const r=await enter(i+1)
-    assert.equal(r.messages.length,i===4?1:0)
-    if(i===4)assert.match(r.messages[0].content[0].text,/可见正文/)
+    assert.equal(r.messages.length,i===2?1:0)
+    if(i===2)assert.match(r.messages[0].content[0].text,/连续汇报/)
   }
   emit({type:'turn/end',data:{turn:2}})
   assert.equal((await enter(6)).messages.length,0)

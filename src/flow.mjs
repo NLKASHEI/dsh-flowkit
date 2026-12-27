@@ -91,12 +91,13 @@ export function workflow(sections, tools) {
   const any=(...keys)=>keys.some(k=>names.has(k))
   const ptc=functionBody(sections)
   if (has('grep','read')) {
-    lines.push('位置已知直接 read。同范围多关键词合并为一次 grep（如 A|B，字面量先转义）。按文件和行号去重，合并相邻窗口，远处分段。首读命中前后各 3 行，覆盖不足再扩。')
+    lines.push('复用已确认的完整路径，位置已知直接 read。同范围多关键词合并为一次 grep（如 A|B，字面量先转义）。按文件和行号去重，合并相邻窗口，远处分段。首读命中前后各 3 行，覆盖不足再扩。')
     if (ptc) lines.push('一次 run_code 串起搜索和读取。独立只读每批最多 4 项，Promise.allSettled 留下失败。回传先取少量行号和片段，长输出附遗漏量。')
     lines.push('抽样标范围，查全补漏，截断或失败如实说明。')
   } else if (ptc && has('read')) {
     lines.push('多个已知文件按需指定 offset、limit，独立读取每批最多 4 项，保留失败和未读范围。')
   }
+  if (has('todo_write')) lines.push('仅多阶段任务建清单，阶段切换和收尾前用 todo_write 同步完整清单，只勾选已核验项。')
   if (has('read_image')) lines.push('图片用 read_image，按需选图。')
   if (has('ops_inspect_local_file')) lines.push('需版本或十六进制时用 ops_inspect_local_file。')
   if (has('ops_load_sdk')) {

@@ -1,0 +1,114 @@
+// Boot isolated, real DSH PTC, read, spill and policy components. The model
+// and program are replaced by deterministic callbacks. Never use a profile.
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { mountBudget } from '../src/budget.mjs'
+
+const app = process.argv[2] || process.env.DSH_TEST_APP
+if (!app) throw Error('Usage: node scripts/verify-budget.mjs <app or app.asar root>')
+const entry = pathToFileURL(resolve(app,'package.json')).href
+const url = id => new URL('./node_modules/@deepseek-ai/dsh-'+id+'/lib/index.js',entry).href
+const {boot} = await import(url('app-boot'))
+const {PtcExecutor} = await import(url('tool-executor-ptc'))
+async function verify(withStore) {
+  const original = process.cwd()
+  const root = mkdtempSync(join(realpathSync(tmpdir()),'lean-budget-'))
+  const spill = join(root,'spill')
+  let ctx
+  try {
+    process.chdir(root)
+    const file = join(root,'synthetic.txt')
+    const source = Array.from({length:480},(_,i)=>'第 '+(i+1)+' 行 / sample abc123 🐋').join('\n')
+    writeFileSync(file,source)
+    const cfg = join(root,'cordis.yml')
+    writeFileSync(cfg,'[]\n')
+    const rows = ['system-prompt','tools','fs-local','spill-local','spill-policy'].map(id => ({
+      id, name:url(id), config:id==='fs-local' ? {cwd:root} :
+        id==='spill-local' ? {root:spill,cleanupPeriodDays:0} :
+        id==='spill-policy' ? {maxInlineTokens:12500} : {},
+    }))
+    ctx = await boot('lean-budget',cfg,[{insert:rows.filter(row=>withStore || row.id!=='spill-local')}],undefined,entry)
+    assert.equal(!!ctx.get('spillStore'),withStore)
+    let program
+    ctx.reflect.provide('workingDirectory',{ensure:()=>root})
+    ctx.reflect.provide('ptcRuntime',{language:'typescript',programFormat:'function-body',resolve:r=>r,
+      async run({bindings}) {
+        return {logs:[], value:await program(bindings.find(b=>b.global==='tools').functions)}
+      }, release(){}})
+    const fs = await import(url('tool-fs'))
+    await fs.apply(ctx,fs.Config({readImage:false}))
+    const executor = new PtcExecutor(ctx)
+    ctx.tools.setExecutor(executor)
+    const events = []
+    const agent = {ctx,id:'budget-test',session:{id:'budget-test',header:{id:'budget-test'},
+      append(type,data) { events.push({type,data});return {seq:events.length} }}}
+    const disabled = new WeakSet()
+    const stats = mountBudget(ctx,{},disabled)
+    let n = 0
+    async function run(fn) {
+      program = fn
+      const signal = AbortSignal.timeout(10000)
+      const toolSet = await ctx.tools.resolve({agent,signal})
+      try {
+        const call = {id:'fixture-'+(++n),name:'run_code',arguments:JSON.stringify({description:'Budget test',code:'fixture'})}
+        const {results} = await executor.execute({agent,signal,toolSet,calls:[call],log:{turn:1,step:n}})
+        const outcome = results[0].result
+        assert.equal(outcome.isError,false,outcome.error?.message)
+        return outcome
+      } finally {toolSet.dispose()}
+    }
+    const read = tools => tools.read({file_path:file})
+    const display = async tools => (await read(tools)).lines.map(l=>l.text).join('\n')
+    const shown = await run(display)
+    const text = shown.content[0].text
+    assert.equal(shown.value.result,source)
+    if (!withStore) {
+      assert.equal(text,source)
+      assert.equal(stats(agent).count,0)
+      console.log('PASS missing spill backend preserved original text')
+      return
+    }
+    assert(text.length<=8000 && text.startsWith('第 1 行') && text.endsWith('abc123 🐋'))
+    const hint = JSON.parse(text.match(/await tools\.read\((\{.*?\})\)/)[1])
+    assert.equal(readFileSync(hint.file_path,'utf8'),source)
+    assert(events.some(e=>e.type==='tool/ptc-dispatch' && e.data.content.some(c=>c.text?.includes('第 240 行'))))
+    assert(events.some(e=>e.type==='tool/result' && e.data.message.content[0].text===text))
+    const recovered = (await run(tools=>tools.read(hint))).value.result
+    assert.equal(recovered.lines[0].text,source.split('\n')[hint.offset-1])
+    assert.equal(recovered.lines.length,hint.limit)
+    const ordinary = await run(async tools=>(await display(tools)).repeat(12))
+    assert(ordinary.content[0].text.includes('Full formatted result stored at:'),'Respect native spill policy')
+    assert.equal(readdirSync(spill,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).length,2)
+    assert((await run(read)).content[0].text.length>8000,'Preserve structured output')
+    assert.equal((await run(()=>source)).content[0].text,source,'No read activity')
+    const mixed = await run(async tools=>{
+      const s = await display(tools)
+      await tools.write({file_path:join(root,'output.txt'),content:'fixture'})
+      return s
+    })
+    assert.equal(mixed.content[0].text,source,'Mixed writes remain visible')
+    const failed = await run(async tools=>{
+      try {await tools.read({file_path:join(root,'missing.txt')})} catch {}
+      return display(tools)
+    })
+    assert.equal(failed.content[0].text,source,'Preserve nested failures')
+    disabled.add(agent)
+    assert.equal((await run(display)).content[0].text,source)
+    disabled.delete(agent)
+    const saved = stats(agent)
+    assert.deepEqual(saved,{count:1,before:source.length,after:text.length,saved:source.length-text.length})
+    assert.equal(readdirSync(spill,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).length,2)
+    stats.reset(agent)
+    assert.equal(stats(agent).count,0)
+    console.log(JSON.stringify({executor:'PtcExecutor',runtime:'deterministic',spill:'LocalSpillStore',
+      recovery:'native read',range:[hint.offset,hint.limit],...saved}))
+  } finally {
+    process.chdir(original)
+    try {if(ctx) await ctx.fiber.dispose()} finally {rmSync(root,{recursive:true,force:true,maxRetries:3})}
+  }
+}
+await verify(true)
+await verify(false)
