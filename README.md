@@ -2,7 +2,16 @@
 
 DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话里，FlowKit 精简工具说明、按需加载扩展接口，让 Bash 在多次调用之间保留工作目录、变量和函数。执行期间可以查看进度，长任务会收到汇报与验证提醒。
 
-已在 Windows、DSH NEXT 2.0.22-next（内核 0.2.2-rc.1）和 Git for Windows 下验证。
+### DSH 兼容性
+
+3.0.6 根据宿主提供的工具接口选择实现。保留旧版执行器，适配新版 PTC 注册表、工具说明和 `inspect` 输出。在 Windows 上验证了以下组合。
+
+| DSH 内核 | 验证范围 |
+| --- | --- |
+| 0.2.2-rc.1 | DSH NEXT 2.0.22-next 桌面端、工具执行、文件读写、持久 Bash |
+| 0.3.0-rc.5、0.4.0-rc.1 | CLI 安装包、PTC 提示词组装、按需加载、权限限制、原生搜索和长文本预览。模拟会话、TypeScript 程序和暂存服务，未调用模型 |
+
+新版通过宿主内部的 `selectBaseRoot` 查询当前会话的工具。若宿主改动注册表，FlowKit 会停止提供无法确认权限的接口。未识别的工具说明保留原文。后续内核可用文末的兼容性测试复核。
 
 **从 DSH Prompt Lean 升级**
 
@@ -10,13 +19,13 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.5](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.5)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.6](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.6)。
 
 ~~~text
-github:NLKASHEI/dsh-flowkit#v3.0.5
+github:NLKASHEI/dsh-flowkit#v3.0.6
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.5`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.5/dsh-flowkit-3.0.5.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.6`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.6/dsh-flowkit-3.0.6.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/flowkit bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -25,7 +34,7 @@ github:NLKASHEI/dsh-flowkit#v3.0.5
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `flowkit-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.5
+dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.6
 ~~~
 
 ## 日常使用
@@ -70,7 +79,9 @@ dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.5
 
 ### 调用示例
 
-以下是放入不同 `run_code` 步骤的程序片段。每次选择会替换上一批扩展接口。ops_status 的 active 表示本步可用扩展，nextActive 表示下步选择。
+下方片段采用 0.2 的 `return` 写法。0.3 和 0.4 用 `inspect` 展示结果，例如 `inspect(await tools.ops_load_sdk({tools:['grep']}))`。含中途 `return` 的片段可整体放入 `inspect(await (async()=>{ /* 片段 */ })())`。输入 `/flowkit examples` 可查看适合当前会话的示例。
+
+以下片段分属不同的 `run_code` 步骤。每次选择会替换上一批扩展接口。ops_status 的 active 表示本步可用扩展，nextActive 表示下步选择。
 
 ~~~ts
 return await tools.ops_load_sdk({tools:['stat','read_files','edit_file']})
@@ -180,6 +191,7 @@ currentSource 表示已安装源码和路径匹配。lastLiveHost 表示仍在�
 
 ## 验证和维护
 
+- 新版内核测试使用 `DSH_TEST_APP` 指向装有 `@deepseek-ai/dsh` 的项目根目录，运行 `node --expose-internals scripts/verify-modern.mjs`。追加 `.tgz` 路径会先用 DSH 在临时配置下安装并加载该包。仓库的 [兼容性检查](https://github.com/NLKASHEI/dsh-flowkit/actions/workflows/compatibility.yml) 在主分支推送时分别检查 npm 的 `latest` 和 `next`，也可手动运行。
 - `node scripts/benchmark.mjs <@deepseek-ai目录>` 对同一套宿主声明分别预热，测 1,000 次空缓存与 10,000 次重复组装，输出中位数和 p95。只计组装回调，排除宿主启动、SDK 生成和模型响应。
 - `scripts/verify-bundle.mjs` 从临时 profile 通过宿主解析安装包。参数为应用根目录和测试 profile 目录。
 - `node --test` 运行独立回归测试。设置 DSH_TEST_HOST 为宿主应用根目录后可验证 DOCX 对接。读取 app.asar 时请使用对应的 Electron Node 环境。

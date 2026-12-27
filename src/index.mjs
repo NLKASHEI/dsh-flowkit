@@ -130,23 +130,26 @@ export function apply(ctx, config = {}) {
           return {...section,text}
         })
         const root=rootConversation(original, context)
-        const names=flow ? capabilities(sections,original.tools) : new Set()
+        const tools=original.tools ?? context?.toolStep?.declarations
+        const names=flow ? capabilities(sections,tools) : new Set()
+        const sdkOrder=sections.find(s=>s.name==='tools:sdk')?.order
+        const order=Number.isFinite(sdkOrder)?sdkOrder:5000
         if (flow && !sections.some(s=>s.name==='prompt-lean:flow' || s.complete)) {
-          const text=workflow(sections,original.tools,names)
+          const text=workflow(sections,tools,names)
           if (text) {
-            sections.push({name:'prompt-lean:flow',text,interpolate:false})
+            sections.push({name:'prompt-lean:flow',order:order+1,text,interpolate:false})
             changed=true
           }
         }
         const progress=config.progress!==false
         if (root && (progress || (flow && sdkBefore))) {
           const text=[flow && scopeText,progress && progressText].filter(Boolean).join('\n')
-          sections.push({name:progress?sectionName:'prompt-lean:scope',text,interpolate:false})
+          sections.push({name:progress?sectionName:'prompt-lean:scope',order:order+2,text,interpolate:false})
           changed=true
         }
         if (agent && typeof agent==='object') stats.set(agent,{root,before:count(original.sections),after:count(sections),
           sdkBefore,sdkAfter,todo:names.has('todo_write'),logTool:!names.has('ops_grep') && names.has('ops_load_sdk') && names.has('grep') && names.has('read'),
-          examples:flow && sdkBefore?availableExamples(sections,original.tools,names):[]})
+          examples:flow && sdkBefore?availableExamples(sections,tools,names):[]})
         return changed ? {...original,sections} : original
       } catch {
         return original

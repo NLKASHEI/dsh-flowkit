@@ -171,14 +171,23 @@ const stockDocs = new Map([
 ])
 
 const member = /^  \/\*\* [^\n]+ \*\/\n  (\w+): \{\n(?:    [^\n]*\n)+  \} & Record<string, JsonValue>;$/gm
+function stockGuide(source, key) {
+  const rule = stockDocs.get(key)
+  if (rule && createHash('sha256').update(source).digest('hex').slice(0,20) === rule[0]) return rule[1]
+}
+
+function shortenFields(source, guide) {
+  return source.replace(/^( +)\/\*\* [^\n]+ \*\/(?=\n\1(\w+)\??: )/gm, (doc, indent, field) =>
+    Object.hasOwn(guide, field) ? indent + '/** ' + guide[field] + ' */' : doc)
+}
+
 function shortenDocs(args, aliases) {
   const matched = new Set()
   const result = args.replace(member, (source, key) => {
-    const rule = stockDocs.get(key)
-    if (!rule || createHash('sha256').update(source).digest('hex').slice(0,20) !== rule[0]) return source
+    const guide = stockGuide(source, key)
+    if (!guide) return source
     matched.add(key)
-    return source.replace(/^( +)\/\*\* [^\n]+ \*\/(?=\n\1(\w+)\??: )/gm, (doc, indent, field) =>
-      Object.hasOwn(rule[1], field) ? indent + '/** ' + rule[1][field] + ' */' : doc)
+    return shortenFields(source, guide)
   })
   return matched.has('subagent') && matched.has('subagent_fork')
     ? share(result, aliases, CHILD, key => key === 'subagent' || key === 'subagent_fork')
@@ -188,7 +197,7 @@ function shortenDocs(args, aliases) {
 // Only share complete, identical object types. Check expansion before
 // publishing the alias. Individual tool names and descriptions stay in place.
 function share(map, aliases, name, eligible) {
-  const row = /^  (\w+): (\{\n(?:    [^\n]*\n)+  \} & Record<string, JsonValue>);$/gm
+  const row = /^  (\w+): (\{\n(?:    [^\n]*\n)+  \}(?: & Record<string, JsonValue>)?);$/gm
   let body, count = 0
   const result = map.replace(row, (original, key, value) => {
     if (!eligible(key, value) || (body && value !== body)) return original
@@ -207,17 +216,62 @@ function outcomes(map, aliases) {
     !value.includes('/*') && !value.includes('//'))
 }
 
+function compactOutputs(map, aliases) {
+  for (const pass of [schedules, goals, jobs, outcomes]) map = pass(map, aliases)
+  return map
+}
+
+// 0.4 emits a separate fenced signature per binding. Require matching names
+// and a complete signature; examples and prose do not declare tools.
+const block = /^Available `run_code` tool `(\w+)`:\n(?:\n([^\n]+)\n)?```ts\ntools\.\1: \(args: ([^\n]*(?:\n(?!```)[^\n]*)*)>\n```$/gm
+const divider = ') => Promise<'
+export function* sdkBlocks(text) {
+  for (const match of text.matchAll(block)) {
+    const [full, key, doc, signature] = match
+    const parts = signature.split(divider)
+    if (parts.length !== 2 || !parts[0] || !parts[1]) continue
+    yield {full, key, doc, args:parts[0], output:parts[1], index:match.index}
+  }
+}
+
+function compactBlocks(text) {
+  const end = text.indexOf('\n```\n\nAvailable `run_code` tool `')
+  if (end < 0 || !text.slice(0,end).includes('declare class ToolCallError extends Error {')) return text
+  const rows = [...sdkBlocks(text)]
+  if (!rows.length || rows[0].index <= end || new Set(rows.map(r=>r.key)).size !== rows.length) return text
+  // Normalize only indentation for the lossless output passes. The legacy
+  // Record suffix is used for documentation fingerprints, never emitted.
+  const map = rows.map(r=>'  '+r.key+': '+indent(r.output,2)+';').join('\n')
+  const aliases = []
+  const output = compactOutputs(map, aliases).split(/\n(?=  \w+: )/)
+  if (output.length !== rows.length) return text
+  let next = text.slice(0,end) + (aliases.length ? '\n\n'+aliases.join('\n\n') : '')
+  let pos = end
+  for (const [i,{full,key,doc,args,index}] of rows.entries()) {
+    const prefix = '  '+key+': '
+    if (!output[i].startsWith(prefix) || !output[i].endsWith(';')) return text
+    const type = output[i].slice(prefix.length,-1).replaceAll('\n  ','\n')
+    const guide = doc && stockDocs.has(key) &&
+      stockGuide('  /** '+doc+' */\n'+prefix+indent(args,2)+' & Record<string, JsonValue>;',key)
+    const head = full.slice(0,full.indexOf('```ts\ntools.'))
+    next += text.slice(pos,index) + (guide ? head.replace('\n'+doc+'\n',()=>'\n'+guide[key]+'\n') : head)
+    next += '```ts\ntools.'+key+': (args: '+(guide ? shortenFields(args,guide) : args)+divider+type+'>\n```'
+    pos = index+full.length
+  }
+  next += text.slice(pos)
+  return next.length < text.length ? next : text
+}
+
 export function compactSdk(text) {
   if (typeof text !== 'string' || text.length > 2_000_000 ||
-      !text.includes('interface ToolArgsMap {') ||
       [TASK, GOAL, JOB, OUTCOME, CHILD].some(t => text.includes(t))) return text
+  if (!text.includes('interface ToolArgsMap {')) return compactBlocks(text)
   const a = text.indexOf(MAP)
   if (a < 0 || a !== text.lastIndexOf(MAP)) return text
   const b = text.indexOf('\n}\n\ntype ToolName = keyof ToolOutputMap', a)
   if (b < a) return text
   const aliases = []
-  let map = text.slice(a, b)
-  for (const pass of [schedules, goals, jobs, outcomes]) map = pass(map, aliases)
+  const map = compactOutputs(text.slice(a, b), aliases)
   let prefix = text.slice(0, a)
   const start = prefix.indexOf('interface ToolArgsMap {\n')
   if (start >= 0 && start === prefix.lastIndexOf('interface ToolArgsMap {\n') && prefix.endsWith('\n}\n\n')) {

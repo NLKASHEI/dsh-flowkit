@@ -114,3 +114,29 @@ test('preview is independently switchable and limited to interactive root agents
   assert.equal(await run(agent),undefined)
   assert.equal(writes,1)
 })
+
+test('new PTC previews require a live read binding and complete host output',async()=>{
+  const agent={session:{header:{id:'root'}}}, toolStep={agent}, hooks={}
+  const read={name:'read'}
+  let live=[read], saves=0
+  const root={declaredBy:step=>step===toolStep,bindings:(_,step)=>step?[read]:live}
+  const tools={selectBaseRoot:()=>root}
+  const spillStore={saveText:async({content})=>{
+    saves++
+    return {locator:'file.txt',bytes:Buffer.byteLength(content),retrievalHint:'read'}
+  }}
+  mountBudget({on:(key,fn)=>hooks[key]=fn,get:key=>({tools,spillStore})[key]})
+  const run=async (step,outputTruncated)=>{
+    const exec={agent,token:Symbol(),name:'run_code',toolStep:step}
+    hooks['tools/result']({agent,token:Symbol(),parent:{token:exec.token,host:root},name:'read'},{content:[]})
+    const result={value:{logs:[],outputTruncated},content:[{type:'text',text:'line of text\n'.repeat(700)}]}
+    const out=await hooks['tools/post-execute'](exec,result,async()=>({kind:'accept'}))
+    return out.content?.[0].text
+  }
+  assert.match(await run(toolStep),/只读回传预览.*inspect\(await tools\.read\(/)
+  assert.equal(await run(toolStep,true),undefined)
+  assert.equal(await run({agent}),undefined)
+  live=[{...read}]
+  assert.equal(await run(toolStep),undefined)
+  assert.equal(saves,1)
+})

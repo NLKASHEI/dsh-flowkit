@@ -80,6 +80,15 @@ test('progress is single, scoped, and preserves custom sections, contexts and to
     assert.equal(await run('system-prompt/assemble',shape),shape)
   }
 })
+test('step declarations feed native guidance and additions have explicit section order',async()=>{
+  const run=plugin()
+  const ctx={agent:{session:{header:{}}},toolStep:{declarations:[{name:'todo_write'}]}}
+  const base={sections:[{name:'tools:sdk',text:'custom',order:7200}]}
+  const out=await run('system-prompt/assemble',base,ctx)
+  assert.match(out.sections[1].text,/todo_write/)
+  assert.deepEqual(out.sections.map(s=>s.order),[7200,7201,7202])
+  assert.equal((await run('system-prompt/assemble',out,ctx)).sections.length,3)
+})
 test('flags let users disable each transformation', async()=>{
   const base={sections:[]}, step={kind:'enter',messages:[notice]}
   for(const config of [{enabled:false},{progress:false,approval:false,compact:false}]){

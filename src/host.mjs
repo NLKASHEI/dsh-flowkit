@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import { join, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { getBinding, isModern } from './registry.mjs'
 
 const limit = 16 * 1024 * 1024
 const denied = message => Object.assign(new Error(message), {code:'ACCESS_DENIED'})
@@ -28,14 +29,22 @@ export async function loadHost(root) {
 // Nested native tools go through the same registry, guards, and result observers.
 export async function nativeCall(ctx, host, exec, name, args) {
   if (!['grep','glob','pwsh','bash'].includes(name)) throw denied('Unknown native tool')
-  const pipe = new host.ToolExecutionPipeline(ctx)
+  // In registry-based DSH the root only exposes run_code. Its bindings must
+  // resolve to the same definition at preparation and dispatch for this step.
+  const tools = ctx.tools
+  const modern = isModern(tools)
+  const source = modern ? {get:(key,scope,step)=>getBinding(tools,key,scope,step)} : undefined
+  const pipe = new host.ToolExecutionPipeline(ctx,source)
   const input = {callId:String(exec.callId)+':lean:'+randomUUID(),rootCallId:exec.rootCallId ?? exec.callId,
-    name,arguments:args,agent:exec.agent,toolSet:exec.toolSet,parent:exec.token,signal:exec.signal}
+    name,arguments:args,agent:exec.agent,signal:exec.signal,
+    ...(modern ? {toolStep:exec.toolStep,parent:{token:exec.token,host:exec.host}}
+               : {toolSet:exec.toolSet,parent:exec.token})}
   const prepared = await pipe.prepare(input)
   const out = prepared.kind==='dispatch' ? await pipe.dispatch(prepared.exec) : prepared
   const result = await pipe.complete(prepared.exec,{...out,exec:prepared.exec})
   for (const item of result.additionalContexts ?? []) exec.deferContext(item)
-  if (result.isError) throw Object.assign(new Error(result.error?.message || 'Native execution failed'),{code:'NATIVE_ERROR'})
+  if (result.isError) throw Object.assign(new Error(result.error?.message || 'Native execution failed'),{code:'NATIVE_ERROR',info:result.error?.info})
+  if (result.concludesTurn) exec.concludeTurn?.()
   return result.value
 }
 
@@ -46,12 +55,14 @@ export function inside(base, target) {
 
 export async function hostIO(ctx, host, exec) {
   const {agent,signal}=exec
+  if (exec.host !== undefined) throw denied('FlowKit 仅支持本机工具，不能将其他执行主机的操作转到本机。')
   const fs=ctx.get('fs')
   const cwd=await ctx.get('workingDirectory').ensure(agent,signal)
   if (!cwd || !isAbsolute(cwd)) throw denied('缺少会话工作目录。')
   const versions=new Map(), unsafeMove=new Set()
   function policy() {
-    const p=ctx.get('sandboxPolicy')?.resolve({session:agent.session})
+    const parent=exec.parent?.token
+    const p=ctx.get('sandboxPolicy')?.resolve(parent ? {session:agent.session,parent} : {session:agent.session})
     if (!p || !['workspace-write','danger-full-access'].includes(p.mode) ||
         (p.mode!=='danger-full-access' && fs.sandboxMode===undefined)) throw denied('当前文件策略不允许写入。')
     return p

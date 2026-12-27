@@ -1,0 +1,41 @@
+name: DSH compatibility
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ptc:
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [latest, next]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      CHANNEL: ${{ matrix.channel }}
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - name: Install DSH in an isolated directory
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP 'dsh-test'
+          New-Item -ItemType Directory -Path $app | Out-Null
+          '{"private":true}' | Set-Content -LiteralPath (Join-Path $app 'package.json')
+          "DSH_TEST_APP=$app" >> $env:GITHUB_ENV
+          npm.cmd install --prefix $app --ignore-scripts --no-audit --no-fund --no-save --no-package-lock "@deepseek-ai/dsh@$env:CHANNEL"
+      - name: Install and exercise the packed plugin
+        shell: pwsh
+        run: |
+          $file = npm.cmd pack --silent --ignore-scripts --pack-destination $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --expose-internals scripts/verify-modern.mjs (Join-Path $env:RUNNER_TEMP $file)

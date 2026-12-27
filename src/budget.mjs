@@ -1,4 +1,5 @@
 import { hash } from 'node:crypto'
+import { getBinding } from './registry.mjs'
 import { summarizeTestReport } from './test-report.mjs'
 
 // Retain the host's result value, child dispatches and audit trail. The only
@@ -35,7 +36,7 @@ function eligible(exec, result, decision) {
       result.isError || result.error || result.additionalContexts?.length ||
       result.content?.length !== 1 || result.content[0].type !== 'text') return
   const value = result.value
-  if (!Array.isArray(value?.logs) || value.sandbox?.denied || value.sandbox?.enforcement === 'partial' ||
+  if (!Array.isArray(value?.logs) || value.outputTruncated || value.sandbox?.denied || value.sandbox?.enforcement === 'partial' ||
       value.result !== undefined && typeof value.result !== 'string') return
   return result.content[0].text
 }
@@ -178,9 +179,13 @@ function recovery(text,end,start,group) {
 }
 
 async function preview(ctx, exec, text, range) {
-  const sessionId = exec.agent?.session?.header?.id
+  const sessionId = exec.agent?.session?.header?.id ?? exec.agent?.session?.id
   const store = ctx.get('spillStore')
-  if (!sessionId || !store?.saveText || !ctx.get('tools')?.executable?.('read',exec.agent,exec.toolSet)) return
+  const tools = ctx.get('tools')
+  if (!sessionId || !store?.saveText || !tools) return
+  const read = exec.toolStep ? getBinding(tools,'read',exec.agent,exec.toolStep)
+                             : tools.executable?.('read',exec.agent,exec.toolSet)
+  if (!read) return
   const saved = await store.saveText({
     owner:{sessionId}, source:{kind:'tool',toolName:exec.name,callId:exec.callId,label:'result'},
     suggestedName:'run_code.txt', content:text,
@@ -189,10 +194,11 @@ async function preview(ctx, exec, text, range) {
       !saved.retrievalHint || exec.signal?.aborted) return
   const {end,start,lines,first,last,limit} = range
   const args = JSON.stringify({file_path:saved.locator, offset:first, limit})
+  const call = 'await tools.read('+args+')'
   const label = range.summary ? '[测试报告摘要，退出码 1，保留失败项与统计，完整堆栈见原文。' : '[只读回传预览，'
   const notice = label+'共 '+lines+' 行。'+(range.summary?'汇总':'省略')+'原回传第 '+first+'–'+last+' 行（'+(start-end)+
     ' 字符），行号指回传文本。'+(range.files?'整文件省略（回传顺序编号=行范围）'+range.files+'。':'')+
-    '完整内容已由宿主暂存。分段读取 await tools.read('+args+')，按行推进 offset。'+
+    '完整内容已由宿主暂存。分段读取 '+(exec.toolStep?'inspect('+call+')':call)+'，按行推进 offset。'+
     saved.retrievalHint+']\n'
   if (notice.length > 1024) return
   return text.slice(0,end) + notice + (range.summary??'') + text.slice(start)
@@ -221,15 +227,17 @@ export function mountBudget(ctx, config = {}, disabled = new WeakSet()) {
         state = {calls:new WeakMap(), stats:empty()}
         states.set(agent,state)
       }
+      // 0.2 passes the symbol directly; newer hosts pair it with a registry.
+      const parent = exec.parent?.token ?? exec.parent
       const calls = state.calls
-      const info = calls.get(exec.parent) ?? {safe:true, docs:[]}
+      const info = calls.get(parent) ?? {safe:true, docs:[]}
       const plain = calls.get(exec.token)?.safe !== false && plainChild(exec.name,result)
       info.safe &&= plain && readOnly.has(exec.name)
       if (!plain) info.report=false
       else if (info.report!==false && !readOnly.has(exec.name) && !['write','edit','todo_write'].includes(exec.name))
         info.report=info.report ? false : testOutput(exec,result.value,result.content)
       if (info.docs) info.docs=info.safe ? accumulate(info.docs,exec.name,result.value) : undefined
-      calls.set(exec.parent,info)
+      calls.set(parent,info)
       return
     }
     const info = state?.calls.get(exec.token)

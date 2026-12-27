@@ -25,6 +25,28 @@ test('factor only byte-identical OPS results and recover the complete original t
   assert.equal(compactSdk(after), after)
 })
 
+test('fenced SDK shares output types without changing arguments, prose or legacy index signatures', () => {
+  const type = outcome.split(' & Record')[0]
+  const literal = type.replaceAll('\n  ','\n')
+  const block = key => 'Available `run_code` tool `'+key+'`:\n\nLocal rule\n```ts\ntools.'+key+
+    ': (args: {\n  value: string;\n}) => Promise<'+literal+'>\n```'
+  const before = ['```ts\ndeclare class ToolCallError extends Error {\n}\n```',
+    block('ops_status'), block('custom'), block('ops_stat')].join('\n\n')
+  const after = compactSdk(before)
+  assert(after.length < before.length)
+  assert(after.includes(block('custom')))
+  assert.equal(after.replace('\n\ntype DshLeanOutcome = '+type+';', '')
+    .replaceAll('DshLeanOutcome',literal), before)
+  assert.equal(compactSdk(after),after)
+  for (const changed of [
+    before.replace('tools.ops_status','tools.other'),
+    before.replace('ops_status','ops_stat'),
+    before.replace(') => Promise<',') => Custom<'),
+    before.replace('declare class ToolCallError','declare class Custom'),
+    before.replace('status: string','status: number'),
+  ]) assert.equal(compactSdk(changed),changed)
+})
+
 test('unfamiliar docs, overloaded names and alias collisions remain intact', () => {
   const args = ['subagent','subagent_fork'].map(name =>
     '  /** Custom deployment */\n  ' + name + ': {\n    prompt: string;\n  } & Record<string, JsonValue>;').join('\n')

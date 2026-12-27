@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { sdkBlocks } from './compact.mjs'
 
 // Exact fingerprints of the public stock prompt fragments in 0.2.2-rc.1.
 // Preserve unknown versions and workspace/plugin overrides byte-for-byte.
@@ -13,12 +14,17 @@ const stock = new Map([
   ['tool:pwsh', ['c01abf413b19792a03bf', 'Windows 命令用 pwsh，标题用用户语言，显式 workdir，按 PowerShell 语法引用路径。检查 [exit code: N] 和 stderr，先排查非零退出。中断后无信号的退出码 1 按终止处理。']],
 ])
 const lead = 'Program-only SDK bindings:'
+const inspectBinding = 'declare function inspect(...values: unknown[]): void;'
+const useInspect = sections => sections.find(s=>s.name==='tools:sdk')?.text?.includes(inspectBinding)
 const ptcHelp = [
   'run_code 必填 description（用用户语言写简短操作标题）和 code（异步 TypeScript 函数体，只用可擦除类型，不用 enum 或 namespace）。',
   '程序内 await tools.name(args)，特殊名称用 tools["my-tool"]。参数须无损 JSON，结果按声明读取。只有另行暴露的工具能直接调用。',
   '独立只读项小批并行，写入按提交顺序独占执行，依赖项逐步 await。调用异常捕获 ToolCallError，保留 toolName、message。',
-  '仅 return、console.log 及成功附带的图片进入对话。程序内筛选汇总，回传必要片段、位置、遗漏和错误。'
-].join('\n') + '\n\n'
+].join('\n') + '\n'
+const display = new Map([
+  ['62c96319990cc655d688', '仅 return、console.log 及成功附带的图片进入对话。'],
+  ['ae47a7ba3e961e2e0c8a', '用 inspect(...values) 展示值和图片，其余中间结果不可见。直接 inspect(await tools.read(...)) 显示带行号的文本。'],
+])
 
 // These are examples for the normal PTC runtime. Do not inject them on every
 // request or let a snippet read from the host outside the declared bindings.
@@ -65,13 +71,15 @@ export const checkRecipe = [
   '  truncated:r.stdout.truncated||r.stdout.text.length>2000||r.stderr.truncated||r.stderr.text.length>1200}',
 ].join('\n')
 
-// Read only one matching image. The PTC transport attaches it automatically.
-export const imageRecipe = 'const {paths}=await tools.glob({pattern:"**/*.png"});if(!paths.length)return {found:0};const {path,image}=await tools.read_image({file_path:paths[0]});return {found:paths.length,path,width:image.width,height:image.height}'
+// Only the older transport attaches the selected image automatically.
+const imageSample = inspect => 'const {paths}=await tools.glob({pattern:"**/*.png"});if(!paths.length)return {found:0};const {path,image}=await tools.read_image({file_path:paths[0]});'+
+  (inspect?'inspect(image);':'')+'return {found:paths.length,path,width:image.width,height:image.height}'
+export const imageRecipe = imageSample(false)
 export const jobsRecipe = 'const jobs=await tools.job_list({});return jobs.map(({id,status,label})=>({id,status,label}))'
 
 function functionBody(sections) {
   const text=sections.find(s=>s.name==='tools:sdk')?.text
-  return typeof text==='string' && text.includes('interface ToolArgsMap {') &&
+  return typeof text==='string' && (text.includes('interface ToolArgsMap {') || text.includes('Available `run_code` tool `')) &&
     (text.includes('the body of an async TypeScript function') || text.startsWith(ptcHelp))
 }
 
@@ -81,6 +89,8 @@ export function capabilities(sections, tools) {
     const args=sdk.split('interface ToolArgsMap {')[1].split('\n}\n\n')[0]
     return new Set([...args.matchAll(/^  ([a-z_0-9]+): /gm)].map(m=>m[1]))
   }
+  if (typeof sdk==='string' && sdk.includes('Available `run_code` tool `'))
+    return new Set([...sdkBlocks(sdk)].map(b=>b.key))
   return new Set((Array.isArray(tools) ? tools : []).map(t=>t?.name))
 }
 
@@ -114,7 +124,8 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
   if (any('ops_grep','ops_glob')) lines.push('搜索查 data.scanComplete 和 pageComplete，续页保留原查询，以 continuation 替换 offset。')
   if (has('ops_grep')) {
     const args='{"path":"app.log","pattern":".","logFormat":"kv","where":["level=error"],"fields":["id"]}'
-    const sample=ptc?'await tools.ops_grep('+args+')':'ops_grep '+args
+    const call='await tools.ops_grep('+args+')'
+    const sample=!ptc?'ops_grep '+args:useInspect(sections)?'inspect('+call+')':call
     lines.push('日志示例 '+sample+'。JSON 行用 jsonl。查 data.items[].line 原行号、fields、truncatedInLine 和 data.invalidRows。')
   }
   if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
@@ -142,7 +153,8 @@ export function rewriteGuide(key,text) {
   if (!text || typeof text!=='string') return text
   if (key==='tools:sdk') {
     const at=text.indexOf(lead)
-    if (at>0 && at<3000 && fingerprint(text.slice(0,at))==='62c96319990cc655d688') return ptcHelp+text.slice(at)
+    const output=at>0 && at<3000 && display.get(fingerprint(text.slice(0,at)))
+    if (output) return ptcHelp+output+'程序内筛选汇总，回传必要片段、位置、遗漏和错误。\n\n'+text.slice(at)
   }
   const rule=stock.get(key)
   return rule && fingerprint(text)===rule[0] ? rule[1] : text
@@ -150,11 +162,14 @@ export function rewriteGuide(key,text) {
 
 export function availableExamples(sections,tools,names=capabilities(sections,tools)) {
   if (!functionBody(sections)) return []
+  const inspect=useInspect(sections)
   const snippets=[]
   if (names.has('read')) snippets.push(inspectRecipe)
   if (names.has('read') && names.has('grep')) snippets.push(searchRecipe)
   if (names.has('pwsh')) snippets.push(checkRecipe)
-  if (names.has('glob') && names.has('read_image')) snippets.push(imageRecipe)
+  if (names.has('glob') && names.has('read_image')) snippets.push(imageSample(inspect))
   if (names.has('job_list')) snippets.push(jobsRecipe)
-  return snippets
+  if (!inspect) return snippets
+  // 0.3+ only displays inspected values. Keep early returns inside the sample.
+  return snippets.map(code=>'inspect(await (async()=>{\n'+code+'\n})())')
 }

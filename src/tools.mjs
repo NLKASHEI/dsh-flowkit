@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path'
 import { existsSync } from 'node:fs'
+import { isModern, includeTools, stepBindings } from './registry.mjs'
 import { hostIO, loadHost } from './host.mjs'
 import { createPersistent } from './persistent.mjs'
 import { findBash, shellTool, runBash } from './shell.mjs'
@@ -47,6 +48,10 @@ function failure(err) {
 }
 
 export function registerTools(ctx,host,disabled,config={}) {
+  const modern=isModern(ctx.tools)
+  if(!modern && typeof ctx.tools.selectExecutor!=='function') throw Error('当前工具服务不支持按需加载。')
+  const definitions=[]
+  let permitted=(name,agent)=>!!ctx.tools.get(name,agent)
   const states=new WeakMap()
   const bashPath=findBash(config.bashPath)
   const shell=createPersistent({
@@ -61,16 +66,16 @@ export function registerTools(ctx,host,disabled,config={}) {
     if(!states.has(agent)) states.set(agent,{nextActive:new Set(),records:createRecords()})
     return states.get(agent)
   }
-  function allowed(key,agent,toolSet) {
+  function allowed(key,agent,scope) {
     if(!agent || disabled.has(agent) || (key==='bash'&&!bashPath)) return false
-    return required(key).every(name=>ctx.tools.get(name,agent,toolSet))
+    return required(key).every(name=>modern?scope.has(name):ctx.tools.get(name,agent,scope))
   }
-  function visible(key,agent) {
+  function visible(key,agent,bindings) {
     if(!agent || (Object.hasOwn(extra,key) && !states.get(agent)?.nextActive.has(key))) return false
-    const scope=ctx.tools.selectExecutor(agent)
-    return !!scope.sections?.some(s=>s.name==='tools:sdk') && allowed(key,agent)
+    if(!modern && !ctx.tools.selectExecutor(agent).sections?.some(s=>s.name==='tools:sdk')) return false
+    return allowed(key,agent,bindings)
   }
-  for(const key of Object.keys(catalog)) {
+  if(!modern) for(const key of Object.keys(catalog)) {
     if(ctx.tools.get('ops_'+key)) throw new Error('Duplicate tool ops_'+key)
   }
   for(const [key,item] of Object.entries(catalog)) {
@@ -83,17 +88,19 @@ export function registerTools(ctx,host,disabled,config={}) {
         const {agent,signal,toolSet}=exec
         try {
           signal.throwIfAborted()
-          if(!allowed(key,agent,toolSet)) throw Object.assign(new Error('当前工具范围不可用。'),{code:'ACCESS_DENIED'})
+          const scope=modern?stepBindings(ctx.tools,agent,exec.toolStep):toolSet
+          if(!allowed(key,agent,scope) || (modern && scope.get(definition.name)!==definition)) throw Object.assign(new Error('当前工具范围不可用。'),{code:'ACCESS_DENIED'})
           const invalid=host.validateJsonSchemaValue(item.parameters,args)
           if(invalid.length) throw Object.assign(new Error(invalid.slice(0,3).join(' ')),{code:'INVALID_ARGUMENT'})
           const local=state(agent)
-          const eligible=n=>Object.hasOwn(extra,n)&&allowed(n,agent,toolSet)&&!!ctx.tools.get('ops_'+n,agent)
+          const eligible=n=>Object.hasOwn(extra,n)&&allowed(n,agent,scope)&&permitted('ops_'+n,agent)
           if(key==='status'){
             // An admitted step cannot be changed by load_sdk. Without a set
             // tools.get() returns registrations, including inactive tools.
-            const current=name=>!!toolSet && !!ctx.tools.get('ops_'+name,agent,toolSet)
+            const current=name=>modern ? !!exec.toolStep && scope.has('ops_'+name)
+              : !!toolSet && !!ctx.tools.get('ops_'+name,agent,toolSet)
             return {active:names.filter(current),nextActive:[...local.nextActive].filter(eligible),
-              available:names.filter(eligible),bash:current('bash') && allowed('bash',agent,toolSet),
+              available:names.filter(eligible),bash:current('bash') && allowed('bash',agent,scope),
               persistent:shell.active(agent)}
           }
           if(key==='load_sdk'){
@@ -105,8 +112,8 @@ export function registerTools(ctx,host,disabled,config={}) {
           if(key==='result') return await item.run(args,null,local,exec)
           if(key==='bash' && args.persistent) {
             // A session Bash must also respect restrictions on the platform shell.
-            const refusal=ctx.tools.checkGuards({...exec,name:nativeShell})
-            if(refusal!==undefined) throw Object.assign(new Error(String(refusal)),{code:'ACCESS_DENIED'})
+            const refusal=ctx.tools.checkGuards({...exec,name:nativeShell,...(modern?{definition:scope.get(nativeShell)}:{})})
+            if(refusal!==undefined) throw Object.assign(new Error(String(refusal.reason??refusal)),{code:'ACCESS_DENIED'})
           }
           const io=await hostIO(ctx,host,exec)
           if(key==='bash') return await runBash(args,io,exec,shell,bashPath)
@@ -123,8 +130,10 @@ export function registerTools(ctx,host,disabled,config={}) {
       }
     }
     if(key==='bash') definition.presentCall=args=>({card:'terminal',title:args?.description??'Bash'})
-    ctx.tools.register(definition,{when:({agent})=>visible(key,agent)})
+    if(modern) definitions.push(definition)
+    else ctx.tools.register(definition,{when:({agent})=>visible(key,agent)})
   }
+  if(modern) permitted=includeTools(ctx,definitions,visible,disabled)
   ctx.logger?.info?.('DSH FlowKit tools ready. 4 base + '+names.length+' deferred. Bash '+(bashPath?'available':'missing'))
   return {
     async reset(agent,all=false) {

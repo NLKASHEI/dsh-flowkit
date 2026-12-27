@@ -13,6 +13,30 @@ test('custom instructions and unknown SDK preambles stay literal',()=>{
     assert.equal(rewriteGuide(key,text),text)
   }
 })
+
+test('modern recipes inspect visible output and only use complete fenced bindings',async()=>{
+  const inspect='declare function inspect(...values: unknown[]): void;'
+  const block=key=>'Available `run_code` tool `'+key+'`:\n```ts\ntools.'+key+': (args: {}) => Promise<string>\n```'
+  const text=[body,inspect,block('read'),block('grep').replace('tools.grep','tools.other')].join('\n\n')
+  const sdk=[{name:'tools:sdk',text}]
+  assert.doesNotMatch(workflow(sdk),/grep/)
+  assert.deepEqual(availableExamples([{name:'tools:sdk',text:text.replace(body,'REPL')}]),[])
+  const legacyShape=sections(['read'],body+'\n'+inspect)
+  const recipes=availableExamples(sdk)
+  assert.deepEqual(recipes,availableExamples(legacyShape))
+  assert.equal(recipes.length,1)
+  const shown=[]
+  const sample=new (async()=>{}).constructor('tools','inspect',recipes[0])
+  await sample({read:async()=>({lines:[{number:1,text:'yes'}],totalLines:1})},x=>shown.push(x))
+  assert.deepEqual(shown[0].map(x=>x.text),['1 yes','1 yes'])
+  assert.match(workflow(sections(['ops_grep'],body+'\n'+inspect)),/inspect\(await tools\.ops_grep/)
+  const [image]=availableExamples(sections(['glob','read_image'],body+'\n'+inspect))
+  const display=new (async()=>{}).constructor('tools','inspect',image)
+  const png={width:32,height:24}
+  await display({glob:async()=>({paths:['a.png']}),read_image:async()=>({path:'a.png',image:png})},x=>shown.push(x))
+  assert.equal(shown[1],png)
+  assert.equal(shown[2].found,1)
+})
 test('only offer recipes that match the active tools and program mode',()=>{
   const full=sections(['glob','read','grep','pwsh','job_output','read_image','job_list','edit'])
   assert.deepEqual(availableExamples(full),[inspectRecipe,searchRecipe,checkRecipe,imageRecipe,jobsRecipe])
