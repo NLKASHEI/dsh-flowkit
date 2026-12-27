@@ -9,23 +9,23 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 | DSH 内核 | 验证范围 |
 | --- | --- |
 | 0.2.2-rc.1 | DSH NEXT 2.0.22-next 桌面端、工具执行、文件读写、持久 Bash |
-| 0.3.0-rc.5、0.4.0-rc.1 | CLI 安装包、PTC 提示词组装、按需加载、权限限制、原生搜索和长文本预览。自动化测试模拟会话、TypeScript 程序和暂存服务，3.0.7 另用 Flash 实测了日志筛选，3.0.8 离线回放了这些调用 |
+| 0.3.0-rc.5、0.4.0-rc.1 | CLI 安装包、PTC 提示词组装、按需加载、权限限制、原生搜索和长文本预览。自动化测试模拟会话、TypeScript 程序和暂存服务，3.0.9 检查了日志工具选择、字段检索、分页及工具范围限制 |
 
 新版通过宿主内部的 `selectBaseRoot` 查询当前会话的工具。若宿主改动注册表，FlowKit 会停止提供无法确认权限的接口。未识别的工具说明保留原文。后续内核可用文末的兼容性测试复核。
 
 **从 DSH Prompt Lean 升级**
 
-3.0.5 起包名改为 `dsh-flowkit`。使用插件管理器时，请先卸载旧包 `dsh-prompt-lean`，再按下方说明安装。手工安装的旧版可用原版或新版的 `node scripts/setup.mjs --remove` 移除。请勿同时启用两版。`/lean` 及其全部子命令仍可用，20 个 `ops_*` 接口保持原名。
+3.0.5 起包名改为 `dsh-flowkit`。使用插件管理器时，请先卸载旧包 `dsh-prompt-lean`，再按下方说明安装。手工安装的旧版可用原版或新版的 `node scripts/setup.mjs --remove` 移除。请勿同时启用两版。`/lean` 及其全部子命令仍可用，原有 20 个 `ops_*` 接口保持原名。
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.8](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.8)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.9](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.9)。
 
 ~~~text
-github:NLKASHEI/dsh-flowkit#v3.0.8
+github:NLKASHEI/dsh-flowkit#v3.0.9
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.8`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.8/dsh-flowkit-3.0.8.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.9`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.9/dsh-flowkit-3.0.9.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/flowkit bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -34,10 +34,16 @@ github:NLKASHEI/dsh-flowkit#v3.0.8
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `flowkit-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.8
+dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.9
 ~~~
 
 ## 日常使用
+
+### 3.0.9 工具选择
+
+- 需要筛选或关联日志时，主会话优先提供精简的 `ops_logs`。用户明确指定纯文本、正则、堆栈或 `ops_grep` 时，仍提供 `ops_grep`。同一步最多自动提供一个只读扩展，实际调用由模型决定。手选工具优先。
+- 对已识别的原生 `read` 声明，标明默认和上限均为 2,000 行。续读从实际返回的最后一行加 1 开始。自定义声明保留原文。
+- 未指定范围的大段读取遇到预览或转存时，提醒复用结果和定向补读。若又请求了同一段开头且返回内容相同，再提醒一次。只保留本轮有限的摘要，写入、执行命令、切目录或失败会清除记录。不会拦截读取或把预览当成完整原文。
 
 ### 3.0.8 日志筛选
 
@@ -47,7 +53,7 @@ dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.8
 
 ### 3.0.7 工具选择
 
-- 主会话收到明确的读取请求时，首步可额外提供 **一个只读工具**。日志筛选与关联对应 `ops_grep`，多文件读取对应 `ops_read_files`，CSV/TSV、PDF、DOCX 分别对应 `ops_read_table`、`ops_read_pdf`、`ops_read_docx`。只提供工具声明，实际调用由模型决定，仍须通过宿主权限检查。
+- 主会话收到明确的读取请求时，首步可额外提供 **一个只读工具**。从 3.0.9 起日志按上文选择工具，多文件读取对应 `ops_read_files`，CSV/TSV、PDF、DOCX 分别对应 `ops_read_table`、`ops_read_pdf`、`ops_read_docx`。只提供工具声明，实际调用由模型决定，仍须通过宿主权限检查。
 - 临时选择随本轮结束清除。通过 `ops_load_sdk` 手动选择的工具优先，仍按下一步替换、跨轮保留的原规则运行。用 `/flowkit reset` 清空。关闭工作流指引（`flow: false`）也会关闭自动选择。
 - 用 `/flowkit status` 查看实际专属工具调用次数。加载工具、查询状态和发出建议都不计入。支持新版交互式运行环境的 `inspect` 示例。
 - 宿主已有开工和节点汇报指引时，保留原文，只补充合并频率和用户偏好。仍会在长时间没有可见进度时提醒。修错时建议用最小反例隔离单一条件，复测相关边界后收尾。
@@ -73,11 +79,11 @@ dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.8
 - **控制范围**。咨询和执行分开处理。对明确的可行性提问，提示模型先只读核查。对同范围重复搜索、大量回传或其他工具失败，每类每轮最多追加一次针对性指引。提示不替代权限控制，需要强制限制写入时请使用宿主的只读模式。
 - **核实结果**。提示模型按实际覆盖范围区分语法、行为测试与实际运行。输入 `/flowkit` 可分别查看提醒次数、带可见正文的工具步骤、回传字符数和异常。宿主报错、扩展失败、命令异常分别计数。已返回不代表验证成功。
 
-日常挂载 4 个接口，需要时从 16 个扩展接口中加载。保留宿主的工具注册、文件版本检查、后台作业和审批策略。
+日常挂载 4 个接口，需要时从 17 个扩展接口中加载。保留宿主的工具注册、文件版本检查、后台作业和审批策略。
 
-`ops_*` 名称和常用参数沿用 [T-Auto 与贡献者的 DSH OPS](https://github.com/T-Auto/dsh-ops) 0.5.7 版接口约定，便于迁移已有脚本。FlowKit 是独立项目，自行实现工具，无需安装 OPS。随包附上 [OPS 0.5.7 的 MIT 许可](vendor/dsh-ops-LICENSE)。
+原有 20 个 `ops_*` 接口的名称和常用参数沿用 [T-Auto 与贡献者的 DSH OPS](https://github.com/T-Auto/dsh-ops) 0.5.7 版接口约定，便于迁移已有脚本。FlowKit 是独立项目，自行实现工具，无需安装 OPS。随包附上 [OPS 0.5.7 的 MIT 许可](vendor/dsh-ops-LICENSE)。
 
-## 20 个接口
+## 21 个接口
 
 保留 `ops_` 前缀供旧工作流调用。工具的实际可见性取决于当前步骤的工具范围及权限。
 
@@ -86,6 +92,7 @@ dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.8
 | 常驻 | ops_bash | 一次性 Bash、脚本文件、后台任务、会话内持久 Bash |
 | 常驻 | ops_inspect_local_file | UTF-8 文本和 16 字节十六进制行，首行 1，兼容 0 |
 | 常驻 | ops_status、ops_load_sdk | 查询可用目录，下一步加载 1 至 5 个接口 |
+| 按需 | ops_logs | 单个结构化日志的键名预览、等值筛选、字段提取和物理行号 |
 | 按需 | ops_glob、ops_grep | 路径筛选、上下文、计数、分页、多行匹配与日志字段筛选 |
 | 按需 | ops_read_files、ops_stat、ops_diff | 批量读取、文件版本及文本差异 |
 | 按需 | ops_write_file、ops_edit_file、ops_replace | 带版本条件的写入和局部修改、跨文件字面量替换 |
@@ -122,7 +129,19 @@ await tools.ops_bash({description:'初始化项目环境',persistent:true,comman
 return await tools.ops_bash({description:'核验之前的环境',persistent:true,command:'printf "%s" "$DEMO"'})
 ~~~
 
-若当前步骤已提供 `ops_grep`，可直接查询。否则先用 `return await tools.ops_load_sdk({tools:['grep']})` 选择接口，再在下一步调用。
+### 筛选日志
+
+已声明 `ops_logs` 时可直接使用，否则用 `ops_load_sdk({tools:['logs']})` 选择，下一步调用。未知字段时先用 `ops_logs({path:'events.ndjson'})` 查看 `data.keys`。已知字段只需一次查询。
+
+~~~ts
+inspect(await tools.ops_logs({
+  path:'events.ndjson', where:['env=prod','ok=false'], fields:['id','time']
+}))
+~~~
+
+上例用于 0.3 和 0.4，0.2 可改用 `return await tools.ops_logs(...)`。每次限一个文件。`.jsonl`、`.ndjson` 按 JSON 对象解析，其他文件逐行识别 JSON 对象和空白分隔的键值对。省略 `fields` 时只返回键名和统计。筛选、行号、遗漏与续页规则同下。受限会话中需要原生 `read` 和 `grep` 可用，并遵守扩展工具的限制。
+
+需要正则、目录搜索或手动指定日志格式时使用原有 `ops_grep`，可通过 `ops_load_sdk({tools:['grep']})` 选择。
 
 ~~~ts
 return await tools.ops_grep({
@@ -152,13 +171,13 @@ return await tools.ops_grep({
 
 以下是 DSH NEXT 2.0.22-next 原版 `app.asar` 的离线 PTC 样本。TypeScript 6.0.3 双向检查了工具名、参数和返回类型。
 
-| 工具组合 | 原始 SDK 字符数 | 3.0.8 字符数 |
+| 工具组合 | 原始 SDK 字符数 | 3.0.9 字符数 |
 | --- | ---: | ---: |
-| 31 个原生工具 | 50,729 | 23,388 |
-| 加 4 个常驻接口 | 53,064 | 25,577 |
-| 再加载 5 个扩展 | 56,099 | 27,687 |
+| 31 个原生工具 | 50,729 | 23,258 |
+| 加 4 个常驻接口 | 53,070 | 25,453 |
+| 再加载 5 个扩展 | 56,105 | 27,563 |
 
-同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.8 减少约 22.7%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
+同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.9 减少约 23.0%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
 
 `scripts/verify-host.mjs` 复测上述三组声明。`scripts/verify-runtime.mjs` 检查审批通知、任务范围、步骤提醒、开关及子代理隔离。通过桌面 Electron 的 Node 模式运行 `test/client.test.mjs` 并将 DSH_TEST_APP 指向应用归档，可验证会话事件、客户端模块与 React 渲染，界面插槽使用模拟环境。
 
@@ -207,7 +226,7 @@ node scripts/setup.mjs --status
 
 currentSource 表示已安装源码和路径匹配。lastLiveHost 表示仍在运行的进程曾加载该版本。确认扩展功能还可查看 `/flowkit bash`。宿主可能缓存旧模块，升级时可先完全退出 DSH，再运行安装命令并重开。
 
-可追加 `--no-compat` 关闭 20 个扩展接口，用 `--no-budget` 关闭只读预览与测试摘要，或用 `--no-flow`、`--no-compact`、`--no-approval`、`--no-progress` 分别关闭操作指引、类型复用、审批文案和进度指引。重复安装以本次所选参数为准。运行 `node scripts/setup.mjs --remove` 撤销注册，保留备份和版本目录。
+可追加 `--no-compat` 关闭 21 个扩展接口，用 `--no-budget` 关闭只读预览与测试摘要，或用 `--no-flow`、`--no-compact`、`--no-approval`、`--no-progress` 分别关闭操作指引、类型复用、审批文案和进度指引。重复安装以本次所选参数为准。运行 `node scripts/setup.mjs --remove` 撤销注册，保留备份和版本目录。
 
 ## 验证和维护
 

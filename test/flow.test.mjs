@@ -212,3 +212,18 @@ test('stock read guide matches the newer range wording but leaves overrides inta
   assert.match(rewriteGuide('tool:read',read),/单文件.*read.*offset.*limit/)
   assert.equal(rewriteGuide('tool:read',read+'!'),read+'!')
 })
+
+test('logs sample uses the compact signature on both PTC runtimes',async()=>{
+  const inspect='declare function inspect(...values: unknown[]): void;'
+  const guide=workflow(sections(['ops_logs'],body+'\n'+inspect))
+  const [call]=guide.match(/inspect\(await tools\.ops_logs\(.+?\)\)/)
+  let shown
+  const tools={ops_logs:async args=>args}
+  await new (async()=>{}).constructor('tools','inspect',call)(tools,v=>shown=v)
+  assert.deepEqual(shown,{path:'app.log',where:['level=error'],fields:['id']})
+  const legacy=workflow(sections(['ops_logs']))
+  assert.deepEqual(await run(legacy.match(/return await tools\.ops_logs\(.+?\)/)[0],tools),shown)
+  assert.doesNotMatch(guide,/ops_grep|logFormat|outputMode/)
+  assert.match(guide,/data.keys.*line.*invalidRows/)
+  assert.doesNotMatch(workflow(sections(['read'])),/ops_logs/)
+})

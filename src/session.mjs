@@ -51,14 +51,17 @@ const silent = /静默|(?:不用|不要|无需|别|不必).{0,8}(?:汇报|播报
 const feasibility = /(?:我)?(?:要是|如果|假如)(?:我)?想.{0,100}(?:可以|可行|能行|行[吗么不])|(?:只|先)(?:问问|分析|讨论|评估|看看可行性)|(?:可行性如何|是否可行|能否实现|is (?:it|this|that) (?:possible|feasible))/i
 
 const logSource = /日志|抓包|\.(?:log|jsonl|ndjson)\b|\b(?:logs?|jsonl|ndjson)\b/i
+const nativeOnly = /(?:不用|不要|别用|禁用|关闭).{0,8}(?:工具|扩展|ops_|flowkit)|(?:仅|只)用原生|\b(?:no tools|native only)\b/i
 const textOf = message => Array.isArray(message.content)
   ? message.content.filter(p=>p?.type==='text').map(p=>p.text).join('\n') : ''
 
 // One read-only declaration, chosen from explicit user text before the SDK freezes.
 export function requestedReader(message) {
   const text=textOf(message)
-  if (feasibility.test(text) || /(?:不用|不要|别用|禁用|关闭).{0,8}(?:工具|扩展|ops_|flowkit)|仅用原生|\b(?:no tools|native only)\b/i.test(text)) return
-  if (logSource.test(text) && /筛选|过滤|关联|查询|统计|定位|检索|搜索|查找|提取|汇总|分析|\b(?:filter|correlate|search|extract|count|analy[sz]e)\b/i.test(text)) return 'grep'
+  if (feasibility.test(text) || nativeOnly.test(text)) return
+  if (logSource.test(text) && /筛选|过滤|关联|查询|统计|定位|检索|搜索|查找|提取|汇总|分析|\b(?:filter|correlate|search|extract|count|analy[sz]e)\b/i.test(text)) {
+    return /纯文本|正则|堆栈|ops_grep|\b(?:regex|plain text|stack trace)\b/i.test(text) ? 'grep' : 'logs'
+  }
   if (!/读取|审阅|查看|通读|检查|对比|比较|核对|提取|汇总|总结|分析|读一下|看看|\b(?:read|review|compare|extract|inspect|summari[sz]e|analy[sz]e)\b/i.test(text)) return
   if (/\bpdf\b/i.test(text)) return 'read_pdf'
   if (/\bdocx\b/i.test(text)) return 'read_docx'
@@ -82,9 +85,10 @@ function opening(state, text, caps) {
     state.noted.add('plan')
     state.meter.plans++
   }
-  if (logs && !state.noted.has('log')) {
-    const route=caps.logReady?'用 ops_grep，已知等值条件写入 where，fields 只选业务键。键名不明先用 outputMode="keys" 省略 fields。':
-      caps.logTool?'键值或 JSONL 可随首批检查 await tools.ops_load_sdk({tools:["grep"]})，下步再用。':''
+  if (logs && !nativeOnly.test(text) && !state.noted.has('log')) {
+    const route=caps.logReader==='ops_logs'?'结构化日志先用 ops_logs({path}) 查键名，已知键时直接加 where、fields，避免从头通读。':
+      caps.logReader==='ops_grep'?'普通文本用 ops_grep 的 pattern，结构化字段筛选才加 logFormat、where 和 fields。':
+      caps.logTool?'如需额外工具，用 ops_load_sdk 选择 ops_status 的 available 中列出的接口。':''
     hints.push(route+'按全部条件关联日志，保留原行号、计数、遗漏和解析失败，勿回传整份日志。')
     state.noted.add('log')
     state.meter.logs++
@@ -153,7 +157,7 @@ export function monitor(ctx, config, disabled, stats, budget) {
     const failed = exec.name?.startsWith('ops_') && ['rejected','conflict','error','unknown'].includes(value?.status)
     const badExit = ['pwsh','bash','ops_bash'].includes(exec.name) && value?.kind==='foreground' &&
       (value.timedOut || value.aborted || (Number.isInteger(value.exitCode) && value.exitCode!==0))
-    if (flow && state && exec.name==='ops_grep' && !result?.isError) {
+    if (flow && state && (exec.name==='ops_logs' || exec.name==='ops_grep') && !result?.isError) {
       const data=value?.data
       if (data?.logHint==='empty-fields' || data?.logHint==='wide-query') state.logRetry=true
       else if (value?.status==='completed' && data?.invalidRows===0 && data.items?.[0]?.fields) state.logHits++
@@ -211,6 +215,7 @@ export function monitor(ctx, config, disabled, stats, budget) {
     if (!state.step || state.step!==step-1) return
     const path=state.paths?.take()
     if (path) state.meter.paths++
+    const broad=state.paths?.takeBroad()
     const repeat=state.paths?.takeRepeat()
     if (repeat) state.meter.repeats++
     const hints=[progress && progressHint(state,now),path,repeat,caps.todo && todoHint(state,now)].filter(Boolean)
@@ -220,12 +225,15 @@ export function monitor(ctx, config, disabled, stats, budget) {
         state.noted.add(key)
       }
     }
-    if (caps.logReady && !state.muted) {
-      once('log-filter',state.logRetry,'查看 data.nextAction。空字段可用 outputMode="keys" 代替 fields 核对键名，范围过大先加 where，避免分段读全文。')
+    if (caps.logReader && !state.muted) {
+      once('log-filter',state.logRetry,'按 data.nextAction 核对 data.keys 或加 where 缩小范围，避免分段读全文。')
       once('log-reuse',!state.logRetry && state.logHits>1,'复用已筛出的字段和行号做关联，仅按缺项、嵌套值或核验需要定点补读。')
     }
     once('search',!path && state.searches>=5,'刚才搜索密集。能合并的同范围关键词用一次正则，独立只读请求限量并行。')
-    once('large',state.large && !state.logRetry,'上一步回传过大。包括直接读日志时，在程序内先筛选再去重，保留原行号、计数、遗漏和错误，不打印原始全集。')
+    if (broad && !repeat && !state.muted) {
+      const route=caps.logReader==='ops_logs'?'结构化日志用 ops_logs 按条件筛选。':''
+      hints.push('大段读取仅展示部分内容。复用已有结果，按行号只补缺口，避免从头重读。'+route)
+    } else once('large',state.large && !repeat && !state.logRetry,'上一步回传过大。在程序内先筛选去重，保留原行号、计数、遗漏和错误。')
     if (state.sameSyntax && !state.noted.has('syntax')) {
       once('syntax',true,'连续出现同类语法错误。先检查两版共有的表达式、引号和保留字，解构字段用别名。缩小到最小片段验证后再继续，勿重放已生效的写入。')
       state.meter.syntax++

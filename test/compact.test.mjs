@@ -61,3 +61,21 @@ test('unfamiliar docs, overloaded names and alias collisions remain intact', () 
     original.replace('type ToolName', 'type ToolKey'),
   ]) assert.equal(compactSdk(input), input)
 })
+
+test('read documents the verified upper bound while preserving custom instructions and limits',()=>{
+  const member=[
+    '  /** Read a UTF-8 text file and return line-numbered content. */',
+    '  read: {',
+    '    /** Path to read, resolved by the filesystem backend. */',
+    '    file_path: string;',
+    '    /** 1-based first line to return. Defaults to 1. */',
+    '    offset?: number;',
+    '    /** Maximum number of lines to return. Defaults to 2000. */',
+    '    limit?: number;',
+    '  } & Record<string, JsonValue>;'
+  ].join('\n')
+  const text=sdk({read:'string'},member)
+  assert.match(compactSdk(text),/上限.*2000/)
+  for (const custom of [text.replace('2000','20000'),text.replace('UTF-8','custom UTF-8')])
+    assert.equal(compactSdk(custom),custom)
+})

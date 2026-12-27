@@ -152,8 +152,9 @@ export function apply(ctx, config = {}) {
           changed=true
         }
         if (agent && typeof agent==='object') stats.set(agent,{root,before:count(original.sections),after:count(sections),
-          sdkBefore,sdkAfter,todo:names.has('todo_write'),logReady:names.has('ops_grep'),
-          logTool:names.has('ops_load_sdk') && names.has('grep') && names.has('read'),
+          sdkBefore,sdkAfter,todo:names.has('todo_write'),
+          logReader:names.has('ops_logs')?'ops_logs':names.has('ops_grep')?'ops_grep':undefined,
+          logTool:names.has('ops_load_sdk') && names.has('ops_status') && names.has('grep') && names.has('read'),
           examples:flow && sdkBefore?availableExamples(sections,tools,names):[]})
         return changed ? {...original,sections} : original
       } catch {

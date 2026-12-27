@@ -131,6 +131,10 @@ const child = {
 }
 const title = '用用户语言写动作和对象，最多 120 字符。省略时间、状态、ID 和括号后缀。'
 const stockDocs = new Map([
+  ['read', ['fb74b0086834317b72ad', {
+    read:'按行读取 UTF-8 原文，返回行号。', file_path:'由文件系统解析的路径。', offset:'首行从 1 开始，默认 1。',
+    limit:'默认和上限均为 2000 行，按实际末行加 1 续读。',
+  }]],
   ['ask_user_question', ['a122c6402c8ea20aea44', {
     ask_user_question: '需要确认、选择或补充信息时简短提问。selected 为空且无 custom 表示用户跳过，继续任务，不再追问，不能视为授权。',
     questions: '继续前要问的问题。', id: '稳定标识，回答原样带回。', question: '具体问题。',

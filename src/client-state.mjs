@@ -15,7 +15,7 @@ const category = name => {
   switch (name) {
     case 'run_code': return 'batch'
     case 'read': case 'read_image': case 'ops_read_files': case 'ops_inspect_local_file': return 'read'
-    case 'glob': case 'grep': case 'ops_glob': case 'ops_grep': case 'web_search': return 'search'
+    case 'glob': case 'grep': case 'ops_glob': case 'ops_grep': case 'ops_logs': case 'web_search': return 'search'
     case 'edit': case 'write': case 'apply_patch': case 'ops_edit_file': case 'ops_write_file': case 'ops_replace': return 'edit'
     case 'bash': case 'pwsh': case 'ops_bash': return 'shell'
     default: return 'tool'

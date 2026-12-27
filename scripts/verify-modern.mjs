@@ -130,13 +130,14 @@ try {
   }
   assert.deepEqual(active(first), base)
   assert.match(first.sdk, /ops_bash/)
+  assert.match(first.sdk, /上限均为 2000 行/)
   assert(first.sections.some(s => s.name === 'prompt-lean:flow'))
   assert.match((await slash('examples')).text, /inspect\(/)
-  assert.doesNotMatch(first.sdk, /ops_grep:/)
+  assert.doesNotMatch(first.sdk, /ops_(?:grep|logs):/)
   assert((await slash('status')).text.includes(String(first.sdk.length)))
   const status = t => t.ops_status({})
   const initial = await invoke(first, status)
-  assert.equal(initial.available.length, 16)
+  assert.equal(initial.available.length, 17)
   assert.deepEqual(initial.active, [])
   assert.equal(initial.bash, true)
 
@@ -155,19 +156,18 @@ try {
     message: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } })
   claim('筛选两份日志并关联请求')
   const suggested = await select()
-  assert.deepEqual(active(suggested), [...base, 'ops_grep'].sort())
-  assert.match(suggested.sections.find(s => s.name === 'prompt-lean:flow').text, /inspect\(await tools\.ops_grep/)
+  assert.deepEqual(active(suggested), [...base, 'ops_logs'].sort())
+  assert.match(suggested.sections.find(s => s.name === 'prompt-lean:flow').text, /inspect\(await tools\.ops_logs/)
   assert.doesNotMatch(suggested.sdk, /异步 TypeScript 函数体/)
   writeFileSync('events.log','id=A ok=true\nid=B ok=false\n')
-  const matching = await invoke(suggested, t => t.ops_grep({path:'events.log', pattern:'.',
-    logFormat:'kv', where:['ok=false'], fields:['id']}))
+  const matching = await invoke(suggested, t => t.ops_logs({path:'events.log', where:['ok=false'], fields:['id']}))
   assert.equal(matching.data.items[0].line, 2)
   assert.equal(matching.data.items[0].fields.id, 'B')
   assert.match((await slash('status')).text, /专属工具调用 1 次/)
-  const query = {path:'events.log',pattern:'.',logFormat:'kv'}
+  const query = {path:'events.log'}
   writeFileSync(query.path,'id=A ok=true\n'.repeat(150))
-  const logs = args => invoke(suggested, t => t.ops_grep({...query,...args}))
-  const keys = await logs({outputMode:'keys'})
+  const logs = args => invoke(suggested, t => t.ops_logs({...query,...args}))
+  const keys = await logs({})
   assert.deepEqual(keys.data.keys,['id','ok'])
   assert.equal(keys.data.items.length,0)
   const empty = await logs({fields:['line']})
@@ -181,13 +181,14 @@ try {
   const { createScope } = await load('scope')
   const scope = createScope(ctx, agent)
   const scopedTools = scope.ctx.get('tools')
-  for (const forbidden of ['grep', 'ops_grep']) {
+  for (const forbidden of ['read', 'grep', 'ops_grep', 'ops_logs']) {
     const lift = scopedTools.restrict({ deny: [forbidden] })
     const restricted = await select()
-    assert(!(await invoke(restricted, status)).available.includes('grep'), forbidden + ' denied but listed')
-    const rejected = await invoke(restricted, t => t.ops_load_sdk({ tools: ['grep'] }))
+    assert(!(await invoke(restricted, status)).available.includes('logs'), forbidden + ' denied but listed')
+    const rejected = await invoke(restricted, t => t.ops_load_sdk({ tools: ['logs'] }))
     assert.equal(rejected.error?.code, 'INVALID_ARGUMENT')
-    assert.deepEqual(active(await select()), base)
+    if (forbidden!=='ops_logs') assert(!(await invoke(restricted, status)).available.includes('grep'))
+    assert(!active(await select()).includes('ops_logs'))
     lift()
   }
   await scope.dispose()
@@ -206,6 +207,8 @@ try {
   assert.match(second.sdk, /ops_grep:/)
   assert.deepEqual((await invoke(second, status)).active, ['grep'])
 
+  const legacy = await invoke(second, t => t.ops_grep({...query,pattern:'.',logFormat:'kv',fields:['id']}))
+  assert.equal(legacy.data.logHint,'wide-query')
   const grep = t => t.ops_grep({ pattern: 'needle' })
   const observed = []
   ctx.on('tools/result', (exec, result) => {
@@ -230,7 +233,7 @@ try {
   unmount()
   tools.setRoot(new NativeToolRegistry())
   for (const viewer of [agent, undefined]) assert(!tools.getAll(viewer).some(t => t.name.startsWith('ops_')))
-  console.log('PASS', version, 'PTC SDK, read preview, task reader, 4+16, next-step activation, scoped restrictions, guarded grep, toggles, native isolation')
+  console.log('PASS', version, 'PTC SDK, read preview, task reader, 4+17, next-step activation, scoped restrictions, guarded grep, toggles, native isolation')
 } finally {
   try { await ctx?.fiber?.dispose() } finally {
     process.chdir(original)

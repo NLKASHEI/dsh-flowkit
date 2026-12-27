@@ -284,3 +284,50 @@ test('a wide multibyte row always makes progress and gaps never promise a cursor
   assert.equal(gap.continuation,undefined)
   assert.doesNotMatch(gap.data.nextAction,/continuation/)
 })
+
+test('logs needs one file and discovers keys without returning values',async()=>{
+  const {files,io}=fixture(),{logs}=searchTools
+  files.set('events.log','env=qa id=HIDE\n\n[INFO] env=prod id=kept extra=private\n')
+  const keys=await logs.run({path:'events.log'},io)
+  assert.deepEqual(keys.data.keys,['env','id','extra'])
+  assert.equal(keys.data.matches,2)
+  assert.doesNotMatch(JSON.stringify(keys),/HIDE|kept|private/)
+  const hit=await logs.run({path:'events.log',where:['env=prod'],fields:['id']},io)
+  assert.deepEqual(hit.data.items,[{path:'events.log',line:3,fields:{id:'kept'}}])
+  assert.doesNotMatch(JSON.stringify(hit),/HIDE|extra|private/)
+  for(const args of [{},{path:'sub'},{path:'events.log',fields:[]},{path:'events.log',where:['missing']}])
+    await assert.rejects(logs.run(args,io),{code:'INVALID_ARGUMENT'})
+  await assert.rejects(logs.run({path:'.env'},io),{code:'PATH_RESTRICTED'})
+  assert.deepEqual(io.reads,['events.log','events.log'])
+})
+
+test('logs detects JSON in plain log files, preserves gaps and never reparses malformed JSON as KV',async()=>{
+  const {files,io}=fixture(),{logs}=searchTools
+  const path='events.log'
+  files.set(path,'\uFEFF{"id":0,"ok":false}\r\n  {"id":1,"ok":true}\n{"id":2 NONKEY=value')
+  const r=await logs.run({path,fields:['id'],where:['ok=false']},io)
+  assert.deepEqual(r.data.items,[{path,line:1,fields:{id:0}}])
+  assert.equal(r.status,'partial')
+  assert.equal(r.data.invalidRows,1)
+  assert.deepEqual((await logs.run({path},io)).data.keys,['id','ok'])
+  files.set('bad.ndjson','foo=bar\n{"id":true}')
+  const invalid=await logs.run({path:'bad.ndjson'},io)
+  assert.deepEqual(invalid.data.keys,['id'])
+  assert.equal(invalid.data.invalidRows,1)
+})
+
+test('logs keeps grep diagnostics, paging and stale protection without suggesting unavailable arguments',async()=>{
+  const {files,io}=fixture(),{logs}=searchTools
+  const path='a.ndjson'
+  files.set(path,Array.from({length:125},(_,id)=>JSON.stringify({id})).join('\n'))
+  const empty=await logs.run({path,fields:['line']},io)
+  assert.equal(empty.data.logHint,'empty-fields')
+  assert.match(empty.data.nextAction,/data.keys/)
+  assert.doesNotMatch(empty.data.nextAction,/outputMode|logFormat/)
+  const args={path,fields:['id']}
+  const wide=await logs.run(args,io)
+  assert.equal(wide.data.logHint,'wide-query')
+  const next=await logs.run({...args,continuation:wide.continuation},io)
+  assert.equal(next.data.items[0].line,13)
+  await assert.rejects(logs.run({...args,where:['id=14'],continuation:wide.continuation},io),{code:'SEARCH_STALE'})
+})

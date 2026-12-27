@@ -5,7 +5,7 @@ import { summarizeTestReport } from './test-report.mjs'
 // Retain the host's result value, child dispatches and audit trail. The only
 // projection changed here is the accepted outer run_code display content.
 const readOnly = new Set(['read','grep','glob','ops_stat','ops_inspect_local_file',
-  'ops_read_files','ops_read_table','ops_read_docx','ops_read_pdf','ops_glob','ops_grep'])
+  'ops_read_files','ops_read_table','ops_read_docx','ops_read_pdf','ops_glob','ops_grep','ops_logs'])
 const cap = 8000
 const empty = () => ({count:0, before:0, after:0, saved:0})
 

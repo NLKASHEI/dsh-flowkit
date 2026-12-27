@@ -23,6 +23,7 @@ function required(key) {
   if(key==='bash') return [nativeShell]
   if(['load_sdk','status','result'].includes(key)) return []
   if(interactive.has(key)) return ['read','write','edit']
+  if(key==='logs') return ['read','grep']
   if(['grep','glob'].includes(key)) return ['read',key]
   return ['read']
 }
@@ -90,6 +91,7 @@ export function registerTools(ctx,host,disabled,config={}) {
   }
   function allowed(key,agent,scope) {
     if(!agent || disabled.has(agent) || (key==='bash'&&!bashPath)) return false
+    if(key==='logs' && !modern && !ctx.tools.get('ops_grep',agent)) return false
     return required(key).every(name=>modern?scope.has(name):ctx.tools.get(name,agent,scope))
   }
   function visible(key,agent,bindings) {

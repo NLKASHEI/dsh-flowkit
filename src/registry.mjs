@@ -74,6 +74,8 @@ export function includeTools(ctx,definitions,visible,disabled) {
       const entries=new Map(), permitted=new Set()
       for (const def of definitions) {
         if (catalog.get(def.name)!==def) continue
+        // A restriction on the underlying grep extension covers its shortcut.
+        if (def.name==='ops_logs' && catalog.get('ops_grep')!==all.get('ops_grep')) continue
         permitted.add(def.name)
         if (visible(def.name.slice(4),agent,catalog)) entries.set(def.name,def)
       }

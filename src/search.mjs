@@ -22,9 +22,9 @@ const paging = { offset: integer('Zero-based, default 0.'), limit: integer('1-10
   includeHidden: flag('Include hidden entries except credentials and metadata.'),
   continuation: string('Cursor from this query. Keep all options unchanged and omit offset.') }
 
-function tool(description, properties, run) {
+function tool(description, properties, run, required = ['pattern']) {
   return { description, parameters: { type: 'object', properties, additionalProperties: false,
-    required: properties.replacement ? ['pattern','replacement'] : ['pattern'] },
+    required },
     async run(args, io) {
       io.signal?.throwIfAborted()
       check(size(args) <= 2 * MiB, 'Request exceeds 2 MiB')
@@ -221,8 +221,10 @@ function logProjector({logFormat, fields, where = []}, preview) {
   const terms = where.map(term => [term.slice(0,term.indexOf('=')),term.slice(term.indexOf('=')+1)])
   return line => {
     let row
-    if (logFormat === 'jsonl') {
-      try { row = JSON.parse(line) } catch { return null }
+    // A leading [INFO] is common in KV logs. Never treat damaged JSON as KV.
+    const json = logFormat === 'jsonl' || (logFormat === 'auto' && /^\s*(?:\{|\[(?![A-Z]+\]\s))/u.test(line))
+    if (json) {
+      try { row = JSON.parse(line.trimStart()) } catch { return null }
       if (!row || typeof row !== 'object' || Array.isArray(row)) return null
     } else {
       row = Object.create(null)
@@ -361,12 +363,12 @@ async function grep(args, io, s) {
   const keysOnly = args.outputMode === 'keys'
   if (log || keysOnly || args.fields !== undefined || args.where !== undefined) {
     const {fields, where = []} = args
-    check(['jsonl','kv'].includes(args.logFormat) && !args.multiline && !before && !after &&
-      args.lineNumbers !== false && args.outputMode !== 'definitions', 'Log fields require jsonl or kv, one physical line, no context')
+    check(['jsonl','kv','auto'].includes(args.logFormat) && !args.multiline && !before && !after &&
+      args.lineNumbers !== false && args.outputMode !== 'definitions', 'Log fields require jsonl, kv or auto, one physical line, no context')
     if (keysOnly) check(fields === undefined, 'Omit fields for outputMode="keys"')
     else check(Array.isArray(fields) && fields.length && fields.length<=24 &&
       fields.every(k=>typeof k==='string' && k.length && k.length<=128),
-      'Select 1–24 top-level fields, or omit fields and use outputMode="keys" to inspect names')
+      'Select 1–24 top-level fields. Check the tool description for key discovery.')
     check(Array.isArray(where) && where.length<=16 && where.every(t=>typeof t==='string' &&
       t.length<=1024 && t.indexOf('=')>0), 'Use up to 16 key=value filters')
   }
@@ -468,13 +470,29 @@ async function replace(args, io, s) {
     complete, truncated:!complete, skippedFiles:s.skippedFiles, skippedPaths:s.skippedPaths, skipReasons:s.skipReasons} }
 }
 
+// One-file shortcut. Keep parsing, coverage and query-bound cursors in grep.
+async function logs({path, fields, ...options}, io, s) {
+  check(path && s.info?.type === 'file', 'Specify a single log file in path')
+  const logFormat = /\.(?:ndjson|jsonl)$/i.test(path) ? 'jsonl' : 'auto'
+  const select = fields === undefined ? {outputMode:'keys'} : {fields}
+  const result = await grep({...options, path, pattern:'.', logFormat, ...select}, io, s)
+  const {data} = result
+  if (data.logHint === 'empty-fields') data.nextAction = '行号在 items[].line。省略 fields 查看 data.keys，再按实际键名选择。'
+  return result
+}
+
 export const searchTools = {
+  logs: tool('筛选单个 JSONL、NDJSON 或 key=value 日志。只传 path 查看 data.keys，指定 fields 返回 data.items[].line 和 fields。',
+    {path:string('日志文件路径。'),
+      where:{type:'array',items:string('key=value'),description:'最多 16 个顶层等值条件，须同时满足。'},
+      fields:{type:'array',items:string('业务键'),description:'1–24 个顶层键。物理行号自动返回。'},
+      offset:paging.offset, limit:paging.limit, continuation:paging.continuation},logs,['path']),
   glob: tool('List files, directories or both without following links. Check scanComplete and pageComplete.',
     { path, pattern:glob, kind:choice('file','directory','all'), outputMode:choice('paths','details'),
       sort:choice('path','modified'), ...paging },list),
   grep: tool('Find text with host ripgrep. Multiline, log or hidden searches use bounded JavaScript regex. Definitions are heuristic.',
     { path, pattern:string('One regex.'), glob, outputMode:choice('files_with_matches','content','count','summary','definitions','keys'),
-      logFormat:choice('jsonl','kv'),
+      logFormat:choice('jsonl','kv','auto'),
       fields:{type:'array',items:string('Top-level key'),description:'Log keys only. items[].line is automatic. Omit fields for outputMode="keys" to see data.keys without values.'},
       where:{type:'array',items:string('key=value'),description:'Log mode only. Exact AND after regex. kv uses whitespace-separated key=value tokens.'},
       caseInsensitive:flag('Ignore case.'), lineNumbers:flag('Include line numbers, default true.'),
@@ -482,5 +500,5 @@ export const searchTools = {
       exactTotal:flag('Full totals when possible, default true.'), ...paging },grep),
   replace: tool('Replace literals across UTF-8 files. Preview first. Changes are conditional per file, not transactional.',
     {path, pattern:string('Non-empty literal.'), replacement:string('Literal text. Empty deletes matches.'), glob,
-      maxReplacements:integer('1–100000, default 100.'), dryRun:flag('Preview only, default false.')},replace),
+      maxReplacements:integer('1–100000, default 100.'), dryRun:flag('Preview only, default false.')},replace,['pattern','replacement']),
 }

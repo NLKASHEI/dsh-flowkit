@@ -142,11 +142,11 @@ test('task readers are scoped, visible at selection and replaced by manual choic
   a.claim('逐单关联三份日志，在原版上回放')
   assert.deepEqual((await a.status()).active,[])
   a.next(); b.next()
-  assert.deepEqual((await a.status()).active,['grep'])
+  assert.deepEqual((await a.status()).active,['logs'])
   assert.deepEqual((await b.status()).active,[])
   a.claim('读取 report.pdf','runtime-context')
   a.next()
-  assert.deepEqual((await a.status()).active,['grep'])
+  assert.deepEqual((await a.status()).active,['logs'])
   a.end(); a.next()
   assert.deepEqual((await a.status()).active,[])
   a.claim('读取两份文件'); a.next()
@@ -176,7 +176,7 @@ test('suggestions are optional, read-only and ignore broad or foreign requests',
   for(const [text,expected] of [
     ['read REPORT.PDF','read_pdf'],['对比两个 DOCX 文档','read_docx'],
     ['分析 a.tsv 表格','read_table'],['read several files','read_files'],
-    ['filter server.ndjson','grep'],['读取单个 README'],['新增日志打印'],
+    ['filter server.ndjson','logs'],['检索纯文本日志中的报错','grep'],['读取单个 README'],['新增日志打印'],
     ['生成一个 PDF'],['分析 x.xlsx'],['是否可行，统计日志里的请求'],['仅用原生筛选日志'],
     ['不要用扩展工具读取 test.csv'],['编辑多个文件'],['删除日志文件']
   ]){

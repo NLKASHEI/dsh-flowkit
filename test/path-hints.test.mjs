@@ -111,6 +111,58 @@ test('previews, writes, commands, failures and validation reset buffered and pen
   }
 })
 
+const broadPage=(name='private',text='SECRET')=>page(1,40,80,{
+  path:'/repo/'+name+'.ndjson',
+  lines:Array.from({length:40},(_,i)=>({number:i+1,text:text.repeat(50)})),
+})
+
+test('a spill warns once before a repeated unbounded read and never claims full coverage',()=>{
+  const h=pathHints()
+  for (let pass=0; pass<3; pass++) {
+    for (const name of ['private','second','third']) h.observe(read(name),broadPage(name))
+    h.preview()
+    h.preview() // Both the plugin and the host can shorten an output.
+    assert.equal(h.takeBroad(),pass===0)
+    const hint=h.takeRepeat()
+    if (pass!==1) assert.equal(hint,'')
+    else {
+      assert.match(hint,/重复请求.*可能不完整.*筛选/)
+      assert.doesNotMatch(hint,/SECRET|private|third|已读|offset=/)
+    }
+  }
+})
+
+test('spilled requests distinguish repeats from changed windows, targeted reads and invalidation',()=>{
+  for(const next of ['again','changed','target','write','failure','cwd']){
+    const h=pathHints()
+    h.observe(read('private'),broadPage())
+    h.preview()
+    assert.equal(h.takeBroad(),true)
+    if(next==='write')h.observe({name:'edit'},{value:{}})
+    if(next==='failure')h.observe(read('private'),failure('failed'))
+    if(next==='cwd')h.observe({name:'working_directory',arguments:{cd:'x'}},{value:{cwd:'/x'}})
+    const request=read('private')
+    if(next==='target')request.arguments.limit=40
+    h.observe(request,broadPage('private',next==='changed'?'CHANGE':'SECRET'))
+    assert.equal(!!h.takeRepeat(),next==='again',next)
+  }
+  const h=pathHints()
+  h.observe(read('private'),broadPage())
+  assert.equal(h.takeBroad(),false)
+  h.preview()
+  assert.equal(h.takeBroad(),false)
+  h.observe({name:'read',arguments:{file_path:'private',limit:40}},broadPage())
+  h.preview()
+  assert.equal(h.takeBroad(),false)
+})
+
+test('ops_logs contributes matching path evidence without exposing projected fields',()=>{
+  const h=pathHints()
+  h.observe({name:'ops_logs'},{value:{status:'partial',data:{items:[{path:'logs/private.log',fields:{secret:1}}]}}})
+  h.observe(read('private.log'),linux)
+  assert.match(h.take(),/同名/)
+})
+
 test('changing working directory drops stale same-name evidence and read coverage',()=>{
   const h=pathHints()
   const cd=(cwd,args={})=>h.observe({name:'working_directory',arguments:args},{value:{cwd}})

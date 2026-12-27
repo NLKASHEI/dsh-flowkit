@@ -5,7 +5,7 @@ import { sdkBlocks } from './compact.mjs'
 // Preserve unknown versions and workspace/plugin overrides byte-for-byte.
 const fingerprint = s => createHash('sha256').update(s).digest('hex').slice(0,20)
 const stock = new Map([
-  ['tool:read', ['4a23d2ec84aa82b31302 ee251f881398ada4f2c2', '单文件文本用 read，勿用 shell。按 offset（首行 1）和 limit 分段，查 lines、totalLines。']],
+  ['tool:read', ['4a23d2ec84aa82b31302 ee251f881398ada4f2c2', '单文件原文用 read，勿用 shell。按 offset（首行 1）和 limit 分段，查 lines、totalLines，按实际末行加 1 续读。']],
   ['tool:glob', ['2a21a1ccfe63a8b07aee', '按路径找文件用 glob，勿用 shell find。']],
   ['tool:grep', ['5cf488ba882d269452d0', '内容用 grep，勿用 shell grep/rg。限定 path 和单个 include，按 path、lineNumber 定位后用 read 取上下文。']],
   ['tool:write', ['71257a6974fec3e32e81', '覆盖已有文件前先读。局部修改优先 edit，整文件写入才用 write。']],
@@ -123,12 +123,14 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
     lines.push('已声明的扩展直接用。缺少时随首批检查用 ops_load_sdk 选 1–5 个原名，下步替换。'+status)
   }
   if (has('ops_read_files')) lines.push('多文件优先 ops_read_files({files:[{path}]})，逐项查 error、nextOffset。未处理项从 data.nextIndex 续读。')
-  if (any('ops_grep','ops_glob')) lines.push('搜索查 data.scanComplete 和 pageComplete，续页保留原查询，以 continuation 替换 offset。')
-  if (has('ops_grep')) {
-    const args='{"path":"app.log","pattern":".","logFormat":"kv","where":["level=error"],"fields":["id"]}'
-    const call='await tools.ops_grep('+args+')'
-    const sample=!ptc?'ops_grep '+args:useInspect(sections)?'inspect('+call+')':call
-    lines.push('日志字段筛选 '+sample+'。JSON 行用 jsonl。物理行号自带于 data.items[].line。复用 fields，查 truncatedInLine、data.invalidRows 和 data.nextAction。')
+  if (any('ops_grep','ops_glob','ops_logs')) lines.push('搜索查 data.scanComplete 和 pageComplete，续页保留原查询，以 continuation 替换 offset。')
+  if (any('ops_logs','ops_grep')) {
+    const simple=has('ops_logs'), name=simple?'ops_logs':'ops_grep'
+    const args=JSON.stringify({path:'app.log',...(!simple && {pattern:'.',logFormat:'kv'}),where:['level=error'],fields:['id']})
+    const call='await tools.'+name+'('+args+')'
+    const sample=!ptc?name+' '+args:useInspect(sections)?'inspect('+call+')':'return '+call
+    const mode=simple?'只传 path 查 data.keys。':'JSON 行用 jsonl。'
+    lines.push('结构化日志优先 '+sample+'。'+mode+'行号在 data.items[].line。复用 fields，查 truncatedInLine、data.invalidRows 和 data.nextAction。')
   }
   if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
   if (has('ops_read_pdf')) lines.push('PDF 用 ops_read_pdf，前 32 页仅文字层。')

@@ -161,7 +161,8 @@ test('complex requests get one early, capability-scoped plan and log hint',()=>{
   const task='复现并修复日志 secret.log 中的问题，补回归测试'
   const hint=h.step(1,0,task).content[0].text
   assert.match(hint,/todo_write.*同一步/)
-  assert.match(hint,/ops_load_sdk/)
+  assert.match(hint,/ops_load_sdk.*available/)
+  assert.doesNotMatch(hint,/ops_logs/)
   assert.doesNotMatch(hint,/secret/)
   assert.equal(h.step(2,1,task),undefined)
   assert.equal(h.meter().plans,1)
@@ -231,7 +232,7 @@ test('consecutive PTC syntax failures get one targeted hint without echoing logs
 })
 
 test('log guidance responds to failed selection and successful batches once without quoting data',()=>{
-  const h=harness({},{logReady:true})
+  const h=harness({},{logReader:'ops_grep'})
   const open=h.step(1,0,'关联日志 secret.log').content[0].text
   assert.match(open,/ops_grep.*where/)
   assert.doesNotMatch(open,/secret.log/)
@@ -250,11 +251,42 @@ test('log guidance responds to failed selection and successful batches once with
       assert.doesNotMatch(JSON.stringify(msg),/PRIVATE|SECRET/)
     } else assert.equal(msg,undefined)
   }
-  for(const [config,caps,input] of [[{flow:false},{logReady:true},'go'],[{}, {},'go'],[{},{logReady:true},'静默运行']]){
+  for(const [config,caps,input] of [[{flow:false},{logReader:'ops_grep'},'go'],[{}, {},'go'],[{},{logReader:'ops_grep'},'静默运行']]){
     const other=harness(config,caps)
     other.step(1,0,input)
     other.call(1,1)
     other.result('ops_grep',wide)
     assert.equal(other.step(2,2),undefined)
   }
+})
+
+test('a spilled default read redirects to the available reader without echoing paths',()=>{
+  for (const logReader of ['ops_logs',undefined]) {
+    const h=harness({},{logReader})
+    h.step(1,0,'分析日志')
+    const value={path:'/private/name.log',offset:1,totalLines:120,
+      lines:Array.from({length:100},(_,i)=>({number:i+1,text:'SECRET'.repeat(21)}))}
+    for (let i=1;i<=2;i++) {
+      h.call(i,i)
+      h.tool({agent:h.agent,name:'read',arguments:{file_path:value.path},parent:{}},{value})
+      h.emit('tool/result',{message:{content:[{type:'text',text:'Full formatted result stored at: private'}]}})
+      const hint=h.step(i+1,i).content[0].text
+      assert.doesNotMatch(hint,/SECRET|private|name.log/)
+      assert.match(hint,i===1?/部分内容.*补缺口/:/重复请求.*不完整/)
+      assert.equal(hint.includes('ops_logs'),!!logReader && i===1)
+    }
+    assert.equal(h.meter().repeats,1)
+  }
+})
+
+test('only a declared log reader is suggested and no tool request wins',()=>{
+  const caps={logReader:'ops_logs'}
+  const h=harness({},caps)
+  assert.match(h.step(1,0,'筛选日志').content[0].text,/ops_logs.*where/)
+  h.call(1,1)
+  h.result('ops_logs',{status:'partial',data:{logHint:'empty-fields'}})
+  const hint=h.step(2,2).content[0].text
+  assert.match(hint,/data.keys/)
+  assert.doesNotMatch(hint,/outputMode|ops_grep/)
+  assert.equal(harness({},{logTool:true}).step(1,0,'仅用原生筛选日志'),undefined)
 })
