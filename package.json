@@ -1,0 +1,70 @@
+{
+  "name": "dsh-prompt-lean",
+  "version": "2.0.1",
+  "description": "DeepSeek Harness 工具提示词精简、按需工具、会话级持久 Bash 与文档处理。Compact PTC prompts and on-demand tools for DSH.",
+  "author": "NLKASHEI",
+  "license": "MIT",
+  "homepage": "https://github.com/NLKASHEI/dsh-prompt-lean#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NLKASHEI/dsh-prompt-lean.git"
+  },
+  "bugs": {
+    "url": "https://github.com/NLKASHEI/dsh-prompt-lean/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "ptc",
+    "prompt-optimization",
+    "bash"
+  ],
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "src",
+    "vendor",
+    "scripts/setup.mjs",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.1 <0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1"
+  },
+  "dependencies": {
+    "saxes": "6.0.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "benchmark": "node scripts/benchmark.mjs",
+    "verify:host": "node scripts/verify-host.mjs",
+    "verify:bundle": "node scripts/verify-bundle.mjs",
+    "setup": "node scripts/setup.mjs",
+    "remove:profile": "node scripts/setup.mjs --remove"
+  }
+}

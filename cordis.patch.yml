@@ -1,0 +1,9 @@
+- insert:
+    - id: dsh-prompt-lean
+      name: dsh-prompt-lean
+      config:
+        compact: true
+        approval: true
+        progress: true
+        flow: true
+        compat: true

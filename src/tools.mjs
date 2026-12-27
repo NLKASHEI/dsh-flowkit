@@ -1,0 +1,136 @@
+import { dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { hostIO, loadHost } from './host.mjs'
+import { createPersistent } from './persistent.mjs'
+import { findBash, shellTool, runBash } from './shell.mjs'
+import { fileTools } from './files.mjs'
+import { batchTools, createRecords } from './batch.mjs'
+import { documentTools } from './documents.mjs'
+import { searchTools } from './search.mjs'
+
+const {inspect_local_file,...files}=fileTools
+const extra={...files,...searchTools,...documentTools,...batchTools}
+const names=Object.keys(extra)
+const object={type:'object'}
+export const outcome={type:'object',properties:{status:{type:'string'},data:object,error:object,continuation:{type:'string'}},required:['status']}
+const interactive=new Set(['write_file','edit_file','replace','move','remove','copy','batch'])
+const nativeShell=process.platform==='win32'?'pwsh':'bash'
+function required(key) {
+  if(key==='bash') return [nativeShell]
+  if(['load_sdk','status','result'].includes(key)) return []
+  if(interactive.has(key)) return ['read','write','edit']
+  if(['grep','glob'].includes(key)) return ['read',key]
+  return ['read']
+}
+export const catalog={
+  bash:shellTool, inspect_local_file,
+  load_sdk:{
+    description:'需要扩展工具时传 1–5 个原名，下一步通过 tools.ops_原名 调用。每次替换上批。可选 '+names.join(', '),
+    parameters:{type:'object',properties:{tools:{type:'array',items:{type:'string'}}},required:['tools'],additionalProperties:false}},
+  status:{description:'本会话已启用的工具及 Bash 状态。',parameters:{type:'object',properties:{},additionalProperties:false},schema:object},
+  ...extra
+}
+function failure(err) {
+  const code=String(err?.code??'OPERATION_FAILED')
+  return {status:/DENIED|PERMISSION|FORBIDDEN|ACCESS/.test(code)?'rejected':/CONFLICT|STALE|EXISTS/.test(code)?'conflict':'error',
+    error:{code,message:String(err?.message??err).slice(0,1200),effectState:err?.effectState??'none',retry:'never'}}
+}
+
+export function registerTools(ctx,host,disabled,config={}) {
+  const states=new WeakMap()
+  const bashPath=findBash(config.bashPath)
+  const shell=createPersistent({
+    get:ctx.get.bind(ctx),on:ctx.on.bind(ctx),logger:ctx.logger,
+    get approval(){return ctx.get('approval')},
+    get workingDirectory(){return ctx.get('workingDirectory')},
+    get sandboxPolicy(){return ctx.get('sandboxPolicy')},
+    get subprocess(){return ctx.get('subprocess')}
+  },bashPath)
+  ctx.effect(()=>()=>shell.close())
+  function state(agent) {
+    if(!states.has(agent)) states.set(agent,{active:new Set(),records:createRecords()})
+    return states.get(agent)
+  }
+  function allowed(key,agent,toolSet) {
+    if(!agent || disabled.has(agent) || (key==='bash'&&!bashPath)) return false
+    return required(key).every(name=>ctx.tools.get(name,agent,toolSet))
+  }
+  function visible(key,agent) {
+    if(!agent || (Object.hasOwn(extra,key) && !states.get(agent)?.active.has(key))) return false
+    const scope=ctx.tools.selectExecutor(agent)
+    return !!scope.sections?.some(s=>s.name==='tools:sdk') && allowed(key,agent)
+  }
+  for(const key of Object.keys(catalog)) {
+    if(ctx.tools.get('ops_'+key)) throw new Error('Duplicate tool ops_'+key)
+  }
+  for(const [key,item] of Object.entries(catalog)) {
+    const schema=item.schema??outcome
+    const definition={
+      name:'ops_'+key,description:item.description,parameters:item.parameters,
+      output:{schema, render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},
+      isConcurrencySafe:()=>!interactive.has(key) && !['bash','result','load_sdk'].includes(key),
+      async execute(args,exec) {
+        const {agent,signal,toolSet}=exec
+        try {
+          signal.throwIfAborted()
+          if(!allowed(key,agent,toolSet)) throw Object.assign(new Error('当前工具范围不可用。'),{code:'ACCESS_DENIED'})
+          const invalid=host.validateJsonSchemaValue(item.parameters,args)
+          if(invalid.length) throw Object.assign(new Error(invalid.slice(0,3).join(' ')),{code:'INVALID_ARGUMENT'})
+          const local=state(agent)
+          const eligible=n=>Object.hasOwn(extra,n)&&allowed(n,agent,toolSet)&&!!ctx.tools.get('ops_'+n,agent)
+          if(key==='status') return {active:[...local.active].filter(eligible),available:names.filter(eligible),
+            bash:!!bashPath && allowed('bash',agent,toolSet),persistent:shell.active(agent)}
+          if(key==='load_sdk'){
+            const next=[...new Set(args.tools)]
+            if(!next.length || args.tools.length>5 || !next.every(eligible)) throw Object.assign(new Error('请指定 1 至 5 个可用原名，详见 ops_status。'),{code:'INVALID_ARGUMENT'})
+            local.active=new Set(next)
+            return {status:'completed',data:{status:'completed',tools:next,nextTurn:true}}
+          }
+          if(key==='result') return await item.run(args,null,local,exec)
+          if(key==='bash' && args.persistent) {
+            // A session Bash must also respect restrictions on the platform shell.
+            const refusal=ctx.tools.checkGuards({...exec,name:nativeShell})
+            if(refusal!==undefined) throw Object.assign(new Error(String(refusal)),{code:'ACCESS_DENIED'})
+          }
+          const io=await hostIO(ctx,host,exec)
+          if(key==='bash') return await runBash(args,io,exec,shell,bashPath)
+          return await item.run(args,io,local,exec)
+        } catch(e) {
+          if(signal.aborted || key==='bash') throw e
+          return failure(e)
+        }
+      }
+    }
+    if(key==='bash') definition.presentCall=args=>({card:'terminal',title:args?.description??'Bash'})
+    ctx.tools.register(definition,{when:({agent})=>visible(key,agent)})
+  }
+  ctx.logger?.info?.('Prompt Lean tools ready. 4 base + '+names.length+' deferred. Bash '+(bashPath?'available':'missing'))
+  return {
+    async reset(agent,all=false) {
+      if(all) states.delete(agent)
+      await shell.reset(agent)
+    },
+    status(agent) {
+      const n=states.get(agent)?.active.size??0
+      return '扩展接口已加载 '+n+' / '+names.length+'。持久 Bash '+(!bashPath?'不可用':shell.active(agent)?'运行中':'待命')+'。'
+    }
+  }
+}
+
+// Load against the running DSH distribution, never the current workspace.
+export function mountTools(ctx,disabled,config) {
+  const api={}
+  if(typeof ctx.inject!=='function'||config.compat===false) return api
+  const app=process.env.DSH_TEST_APP ||
+    (process.argv[1]?.includes('app.asar')?dirname(dirname(process.argv[1])):process.resourcesPath && join(process.resourcesPath,'app.asar'))
+  const root=app && existsSync(join(app,'node_modules','@deepseek-ai','dsh-tools','package.json')) ? app : undefined
+  ctx.inject(['tools'],async child=>{
+    try {
+      const host=await loadHost(root)
+      Object.assign(api,registerTools(child,host,disabled,config))
+    } catch(err) {
+      ctx.logger?.warn?.('Prompt Lean tools unavailable: '+err.message)
+    }
+  })
+  return api
+}
