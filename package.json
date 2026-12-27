@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-lean",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "DSH 工作流与工具提示词优化。实时进度、按需工具、会话 Bash 和验证提醒。",
   "author": "NLKASHEI",
   "license": "MIT",
@@ -74,6 +74,7 @@
     "verify:host": "node scripts/verify-host.mjs",
     "verify:bundle": "node scripts/verify-bundle.mjs",
     "setup": "node scripts/setup.mjs",
-    "remove:profile": "node scripts/setup.mjs --remove"
+    "remove:profile": "node scripts/setup.mjs --remove",
+    "bump": "node scripts/bump.mjs"
   }
 }

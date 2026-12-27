@@ -1,3 +1,4 @@
+import { gitGuard } from './shell.mjs'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 
@@ -166,6 +167,9 @@ export function createPersistent(ctx, bashPath) {
       for (const pipe of [handle.stdin, handle.stdout, handle.stderr]) pipe.on('error', exit)
       handle.stdout.setEncoding('utf8').resume()
       handle.stderr.setEncoding('utf8').resume()
+      // Initialize once. Later exports belong to the persistent session.
+      const guard=gitGuard()
+      if (guard) handle.stdin.write(guard, 'utf8')
       return shell
     } finally { slot.starting = false }
   }

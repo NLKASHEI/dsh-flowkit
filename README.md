@@ -2,6 +2,12 @@
 
 为 DeepSeek Harness 的 TypeScript PTC 会话提供实时工具进度、按需工具和更短的工具说明。支持 **DSH NEXT 桌面版**，在 Windows、DSH NEXT 2.0.22-next（内核 0.2.2-rc.1）和 Git for Windows 下验证。
 
+## 3.0.1 命令执行
+
+- `ops_bash` 只接受 Bash。发现明显混入的 PowerShell 条件块、赋值或常见命令时，在执行前提示改用 `pwsh` 或改写语法。命令前半段也不会运行。不会自动改用其他工具重试。该检查仅针对 command，不解析脚本文件或任意嵌套语法。
+- 某些启动程序会传入临时 Git 配置，宿主可能过滤掉键名，只剩计数和配置值。一次性 Bash、脚本及持久 Bash 启动时，若计数为正且第一个键缺失，清除子进程内残缺的配置组。保留完整配置、会话后续导出和磁盘上的 Git 设置。
+- 插件不拦截宿主原生 `pwsh`。若它报告 `missing config key GIT_CONFIG_KEY_0`，从系统开始菜单重新启动 DSH，避免继承外部启动器临时传入的配置。
+
 ## 3.0 使用体验
 
 - **看进度**。运行工具时，输入框附近会显示当前活动、脚本组数、已返回的工具数和宿主报错。并行子调用分别计数，脚本外层单列。结束或取消后自动收起。不请求额外模型，不展示命令、文件路径或工具输出。
@@ -13,13 +19,13 @@
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.0](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.0)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.1](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.1)。
 
 ~~~text
-github:NLKASHEI/dsh-prompt-lean#v3.0.0
+github:NLKASHEI/dsh-prompt-lean#v3.0.1
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.0`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.0/dsh-prompt-lean-3.0.0.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.1`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.1/dsh-prompt-lean-3.0.1.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/lean bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -28,7 +34,7 @@ github:NLKASHEI/dsh-prompt-lean#v3.0.0
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `lean-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.0
+dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.1
 ~~~
 
 ## 日常使用
@@ -106,12 +112,16 @@ return await tools.ops_bash({description:'核验之前的环境',persistent:true
 | 工具组合 | 原始 SDK 字符数 | Lean 3.0 字符数 |
 | --- | ---: | ---: |
 | 31 个原生工具 | 50,729 | 23,388 |
-| 加 4 个常驻接口 | 53,037 | 25,550 |
-| 再加载 5 个扩展 | 56,072 | 27,660 |
+| 加 4 个常驻接口 | 53,051 | 25,564 |
+| 再加载 5 个扩展 | 56,086 | 27,674 |
 
-同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.0 减少约 22.8%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
+同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.1 减少约 22.7%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
 
 `scripts/verify-host.mjs` 复测上述三组声明。`scripts/verify-runtime.mjs` 检查审批通知、任务范围、步骤提醒、开关及子代理隔离。通过桌面 Electron 的 Node 模式运行 `test/client.test.mjs` 并将 DSH_TEST_APP 指向应用归档，可验证会话事件、客户端模块与 React 渲染，界面插槽使用模拟环境。
+
+## 版本与发布
+
+版本号固定三段，每段一位数字，逢 9 进位。例如 `3.0.9 → 3.1.0`、`3.9.9 → 4.0.0`。在源码目录运行 `npm run bump` 更新包版本和安装示例。此命令不提交、不打标签、不上传。
 
 ## 本地开发和旧版手工安装
 

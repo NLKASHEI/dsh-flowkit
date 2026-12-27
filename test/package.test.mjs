@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync,existsSync} from 'node:fs'
+import {nextVersion} from '../scripts/bump.mjs'
 import pkg from '../package.json' with {type:'json'}
 
 test('DSH bundle points to the shipped patch and a named executable ESM entry',async()=>{
@@ -20,4 +21,12 @@ test('DSH bundle points to the shipped patch and a named executable ESM entry',a
   assert.equal(plugin.name,pkg.name)
   assert.equal(typeof plugin.apply,'function')
   for(const step of ['preinstall','install','postinstall','prepare']) assert(!Object.hasOwn(pkg.scripts,step))
+})
+
+test('three single-digit version components carry in base 10',()=>{
+  assert.match(pkg.version,/^\d\.\d\.\d$/)
+  assert.equal(nextVersion('3.0.0'),'3.0.1')
+  assert.equal(nextVersion('3.0.9'),'3.1.0')
+  assert.equal(nextVersion('3.9.9'),'4.0.0')
+  assert.throws(()=>nextVersion('3.0.10'))
 })

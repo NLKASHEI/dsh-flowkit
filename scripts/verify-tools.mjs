@@ -87,11 +87,31 @@ try {
   assert(sdk.includes('ops_bash: {')&&!sdk.includes('  ops_read_pdf: {'))
   assert((await slash('')).text.includes(String(sdk.length)))
   const sh=(command,opts={})=>invoke('bash',{description:'Check Git Bash',command,...opts})
+  // Fixture is confined to this offline process. DSH filters the indexed
+  // key on spawn, leaving the count and the harmless test value behind.
+  process.env.GIT_CONFIG_COUNT='1'
+  process.env.GIT_CONFIG_KEY_0='lean.probe'
+  process.env.GIT_CONFIG_VALUE_0='fixture'
+  const clean='test -z "${GIT_CONFIG_COUNT+x}" && test -z "${GIT_CONFIG_VALUE_0+x}"'
+  const clone='git init -q --bare local-origin && git clone -q local-origin local-copy && git -C local-copy rev-parse --is-inside-work-tree'
+  const checked=await sh(clean+' && '+clone)
+  assert.equal(checked.exitCode,0,checked.stderr.text.slice(-300))
+  assert.equal(checked.stdout.text.trim(),'true')
+  const persisted=await sh(clean+' && git -C local-copy rev-parse --is-inside-work-tree',{persistent:true})
+  assert.equal(persisted.stdout.text.trim(),'true')
+  await sh('export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=lean.probe GIT_CONFIG_VALUE_0=kept',{persistent:true})
+  assert.equal((await sh('git config --get lean.probe',{persistent:true})).stdout.text.trim(),'kept')
+  await slash('reset')
+  assert.equal(process.env.GIT_CONFIG_VALUE_0,'fixture')
+  const mixed='printf run > must-not-exist; if ($LASTEXITCODE -eq 0) { Get-ChildItem }'
+  for (const persistent of [false,true]) await assert.rejects(sh(mixed,{persistent}),/PowerShell.*pwsh/)
+  assert(!existsSync(join(root,'must-not-exist')))
+  console.log('PASS mixed shell rejected before dispatch, Git clone, persistent config and host isolation')
   let r=await sh('printf "%s" "测试 123"; printf "%s" "warning" >&2; exit 7',{includeDiagnostics:true})
   assert.equal(r.exitCode,7,JSON.stringify(r))
   assert.match(r.stdout.text,/测试 123/)
   assert.match(r.stderr.text,/warning/)
-  writeFileSync(join(root,'sample script.sh'),'printf "%s" "from script"\n')
+  writeFileSync(join(root,'sample script.sh'),clean+' && git -C local-copy rev-parse --git-dir >/dev/null && printf "%s" "from script"\n')
   r=await invoke('bash',{script_path:'sample script.sh',description:'Check script'})
   assert.match(r.stdout.text,/from script/)
   r=await sh('export LEAN_MARK=it_works',{persistent:true})

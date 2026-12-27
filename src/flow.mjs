@@ -119,7 +119,8 @@ export function workflow(sections, tools) {
   }
   if (ptc && any('pwsh','bash','ops_bash')) {
     lines.push('命令前台核对 exitCode、timedOut、aborted 和 stderr.text。后台 jobId 只表明已启动'+(has('job_output')?'，用 job_output 核实 job.status。':'。'))
-    if (has('ops_bash')) lines.push('仅需跨调用保留目录或变量时用 ops_bash 的 persistent:true。')
+    if (has('ops_bash') && Number(process.env.GIT_CONFIG_COUNT)>0) lines.push('当前子进程可能缺少 Git 临时配置键。Git 命令优先用 ops_bash，它会检查并清理残缺配置。')
+    if (has('ops_bash')) lines.push('ops_bash 只写 Bash，条件用 && 或 if …; then …; fi。仅需复用目录或变量时设 persistent:true。')
   }
   if (any('edit','write','ops_edit_file','ops_write_file','ops_replace','ops_batch','pwsh','bash','ops_bash'))
     lines.push('最小改动后核对差异，验证目标行为。区分语法检查、测试和实际运行，说明未覆盖项。')
