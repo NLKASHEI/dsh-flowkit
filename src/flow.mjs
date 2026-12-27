@@ -10,21 +10,60 @@ const stock = new Map([
   ['tool:write', ['71257a6974fec3e32e81', '覆盖已有文件前先读。局部修改优先 edit，整文件写入才用 write。']],
   ['tool:edit', ['3f476ce7300f471e5fbd', '编辑前先读，刚创建或改过的文件除外。old_string 默认只匹配一处，冲突时重读。']],
   ['tool:jobs', ['ba71da85048b2bdae09b', '记录每个后台 jobId，收到结束通知再收集。继续独立工作，不重复启动、不忙轮询、不睡眠等待。结束前用 job_output({job_id}) 取回所有相关结果，仅阻塞时设 wait:true，已无用的自启任务用 job_kill 收尾。']],
-  ['tool:pwsh', ['c01abf413b19792a03bf', 'Windows 命令用 pwsh，显式 workdir，按 PowerShell 语法引用路径。检查 [exit code: N] 和 stderr，先排查非零退出。中断后无信号的退出码 1 按终止处理。']],
+  ['tool:pwsh', ['c01abf413b19792a03bf', 'Windows 命令用 pwsh，标题用用户语言，显式 workdir，按 PowerShell 语法引用路径。检查 [exit code: N] 和 stderr，先排查非零退出。中断后无信号的退出码 1 按终止处理。']],
 ])
 const lead = 'Program-only SDK bindings:'
 const ptcHelp = [
-  'run_code 需要 description（简述操作）和 code（异步 TypeScript 函数体，仅可擦除语法，类型不参与运行，不用 enum 或 namespace）。',
-  '下列绑定仅在程序内可用，以 await tools.name(args) 调用，特殊名字用 tools["my-tool"]。参数须可无损 JSON 序列化，结果按声明取字段。只有另行暴露的工具才能直接调用。',
-  '独立只读调用可在同一次 run_code 中用 Promise.all 分批并行，写操作按提交顺序单独执行，有依赖时逐步 await。失败抛 ToolCallError，按 toolName、message 处理。',
-  '只有 return 或 console.log 的内容进入对话，成功返回的图片另行附加。先在程序内过滤、去重和汇总，再给出关键结果、遗漏范围及错误。'
+  'run_code 必填 description（用用户语言写简短操作标题）和 code（异步 TypeScript 函数体，只用可擦除类型，不用 enum 或 namespace）。',
+  '程序内 await tools.name(args)，特殊名称用 tools["my-tool"]。参数须无损 JSON，结果按声明读取。只有另行暴露的工具能直接调用。',
+  '独立只读项小批并行，写入按提交顺序独占执行，依赖项逐步 await。调用异常捕获 ToolCallError，保留 toolName、message。',
+  '仅 return、console.log 及成功附带的图片进入对话。程序内筛选汇总，回传必要片段、位置、遗漏和错误。'
 ].join('\n') + '\n\n'
 
-// This recipe is executed inside the normal PTC environment by the agent.
-// It has no OS bridge. The host keeps every subcall's guards and audit trail.
-export const searchRecipe = 'const {matches:m}=await tools.grep({pattern:"TODO",path:"."});const seen=new Set();const hits=m.filter(x=>!seen.has(x.path)&&seen.add(x.path)).slice(0,4);return {matches:m.length,files:seen.size,sample:await Promise.all(hits.map(async x=>{try{return await tools.read({file_path:x.path,offset:Math.max(1,x.lineNumber-3),limit:7})}catch(e){return {path:x.path,error:String(e)}}}))}'
-export const inspectRecipe = 'return await Promise.all(["README.md","package.json"].map(async file_path=>{try{const {lines,totalLines}=await tools.read({file_path,limit:40});return {file_path,totalLines,lines}}catch(e){return {file_path,error:String(e)}}}))'
-export const checkRecipe = 'const r=await tools.pwsh({description:"检查工作区改动",command:"git status --short",workdir:"."});return r.kind==="foreground"?{exit:r.exitCode,timeout:r.timedOut,aborted:r.aborted,err:r.stderr.text.slice(-1200),out:r.stdout.text.slice(-2000),truncated:r.stdout.truncated||r.stdout.text.length>2000||r.stderr.truncated||r.stderr.text.length>1200}:r'
+// These are examples for the normal PTC runtime. Do not inject them on every
+// request or let a snippet read from the host outside the declared bindings.
+const readSample = String.raw`const settled=await Promise.allSettled(requests.map(x=>tools.read(x)))
+const sample=settled.map((r,i)=>{
+  const {file_path,offset}=requests[i]
+  if(r.status==="rejected")return {file_path,offset,error:String(r.reason).slice(0,300)}
+  const {lines,totalLines}=r.value
+  const text=lines.map(x=>x.number+" "+x.text).join("\n")
+  return {file_path,offset,totalLines,text:text.slice(0,1600),clipped:text.length>1600}
+})`
+
+export const searchRecipe = [
+  'const {matches}=await tools.grep({pattern:"TODO|FIXME",path:"."})',
+  'const files=new Map()',
+  'for(const {path,lineNumber} of matches){',
+  '  if(!files.has(path))files.set(path,new Set())',
+  '  files.get(path).add(lineNumber)',
+  '}',
+  'const ranges=[]',
+  'for(const [file_path,numbers] of files){',
+  '  for(const n of [...numbers].sort((a,b)=>a-b)){',
+  '    const prev=ranges.at(-1), offset=Math.max(1,n-3)',
+  '    if(prev?.file_path===file_path && offset<=prev.offset+prev.limit && n+4-prev.offset<=32)',
+  '      prev.limit=Math.max(prev.limit,n+4-prev.offset)',
+  '    else ranges.push({file_path,offset,limit:7})',
+  '  }',
+  '}',
+  'const requests=ranges.slice(0,4)',
+  readSample,
+  'return {matches:matches.length,files:files.size,moreRanges:ranges.length-requests.length,possiblyCapped:matches.length>=250,sample}',
+].join('\n')
+export const inspectRecipe = [
+  'const requests=["README.md","package.json"].map(file_path=>({file_path,offset:1,limit:40}))',
+  readSample,
+  'return sample',
+].join('\n')
+
+export const checkRecipe = [
+  'const r=await tools.pwsh({description:"检查工作区改动",command:"git status --short",workdir:"."})',
+  'if(r.kind!=="foreground")return {kind:r.kind,jobId:r.jobId}',
+  'return {exit:r.exitCode,timeout:r.timedOut,aborted:r.aborted,signal:r.signal??null,denied:!!r.sandbox?.denied,',
+  '  err:r.stderr.text.slice(-1200),out:r.stdout.text.slice(0,2000),',
+  '  truncated:r.stdout.truncated||r.stdout.text.length>2000||r.stderr.truncated||r.stderr.text.length>1200}',
+].join('\n')
 
 // Read only one matching image. The PTC transport attaches it automatically.
 export const imageRecipe = 'const {paths}=await tools.glob({pattern:"**/*.png"});if(!paths.length)return {found:0};const {path,image}=await tools.read_image({file_path:paths[0]});return {found:paths.length,path,width:image.width,height:image.height}'
@@ -49,18 +88,43 @@ export function workflow(sections, tools) {
   const names=capabilities(sections,tools)
   const lines=[]
   const has=(...keys)=>keys.every(k=>names.has(k))
+  const any=(...keys)=>keys.some(k=>names.has(k))
   const ptc=functionBody(sections)
-  if(has('grep','read')) {
-    lines.push('已知位置直接读。跨文件先搜符号，按文件去重，首批取最多 4 个命中点前后各 3 行，需要时续读。列明抽样范围，完整性任务必须查全。')
-    if(ptc) lines.push('同一次 run_code 内串联 grep 和 read。对已去重的匹配 m，用 await Promise.allSettled(m.slice(0,4).map(x=>tools.read({file_path:x.path,offset:Math.max(1,x.lineNumber-3),limit:7})))，分别汇总命中和失败。')
+  if (has('grep','read')) {
+    lines.push('位置已知直接 read。同范围多关键词合并为一次 grep（如 A|B，字面量先转义）。按文件和行号去重，合并相邻窗口，远处分段。首读命中前后各 3 行，覆盖不足再扩。')
+    if (ptc) lines.push('一次 run_code 串起搜索和读取。独立只读每批最多 4 项，Promise.allSettled 留下失败。回传先取少量行号和片段，长输出附遗漏量。')
+    lines.push('抽样标范围，查全补漏，截断或失败如实说明。')
+  } else if (ptc && has('read')) {
+    lines.push('多个已知文件按需指定 offset、limit，独立读取每批最多 4 项，保留失败和未读范围。')
   }
-  if(has('read_image','read')) lines.push('图片用 read_image。文档和二进制先判断格式，再按需用已提供的专用能力提取，避免整份当文本读取。')
-  if(has('edit','read')) lines.push('按依赖顺序做最小修改，重读改动处并运行相关检查。返回差异摘要，避免把整个 before/after 回传。')
-  if(has('pwsh','job_output') && ptc) lines.push('pwsh 前台看 exitCode、timedOut、aborted、stdout.text、stderr.text。后台或超时转后台返回的 jobId 只表示已启动，按 job_output 的 job.status 核实结束。')
-  if(has('ops_bash') && ptc) lines.push('跨步骤需复用环境时，连续调用 ops_bash 并显式传 persistent:true。相互独立的命令保持一次性，工作区或权限改变后重新初始化。')
-  if(has('ops_load_sdk') && ptc) lines.push('简单任务直接用已有工具。文档提取、带版本的编辑或批处理才用 ops_load_sdk，下一步按 SDK 调用。先核对 dryRun 或 plan，部分完成时按 nextOffset 续取，不重复提交已生效的修改。')
-  if(!lines.length) return ''
-  lines.push('只用当前已声明的工具。权限拒绝时遵守原策略，不换通道规避。')
+  if (has('read_image')) lines.push('图片用 read_image，按需选图。')
+  if (has('ops_inspect_local_file')) lines.push('需版本或十六进制时用 ops_inspect_local_file。')
+  if (has('ops_load_sdk')) {
+    const status=has('ops_status')?'ops_status 返回本步 active 和下步 nextActive。':''
+    lines.push('优先原生工具。多区段、文档、按版本写入或批处理用 ops_load_sdk 选 1–5 个原名替换上批，下步调用新声明的 ops_ 工具。'+status)
+  }
+  if (has('ops_read_files')) lines.push('ops_read_files 逐项查 error 和 nextOffset。有 data.nextIndex 时取 files.slice(data.nextIndex) 继续。')
+  if (any('ops_grep','ops_glob')) lines.push('扩展搜索查 data.scanComplete 和 pageComplete。有 continuation 时原查询传此值并省略 offset。')
+  if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
+  if (any('ops_read_table','ops_read_pdf','ops_read_docx'))
+    lines.push('文档核对 data.scanComplete 和 revision。'+(has('ops_read_pdf')?'PDF 只读文字层。':''))
+  if (any('ops_edit_file','ops_write_file','ops_copy','ops_move','ops_remove'))
+    lines.push('expectedRevision 用实读版本，冲突先核对新内容。')
+  if (has('ops_replace')) lines.push('ops_replace 先 dryRun:true。逐文件检查结果，部分写入勿整批重放。')
+  if (has('ops_batch')) lines.push('ops_batch 先 plan，核对清单后凭 data.id 执行 resume。先查已生效项，状态不明时勿重试。')
+  if (any('ops_inspect_local_file','ops_diff','ops_read_pdf','ops_read_docx','ops_read_table','ops_result'))
+    lines.push('扩展分页用 data.nextOffset 作 offset，无进展查 data.nextAction。')
+  if ([...names].some(n=>typeof n==='string' && n.startsWith('ops_') && !['ops_bash','ops_status'].includes(n))) {
+    lines.push('扩展返回先看 status。completed 区分预览与写入，partial 核对缺口，失败查 error 和已生效项。')
+  }
+  if (ptc && any('pwsh','bash','ops_bash')) {
+    lines.push('命令前台核对 exitCode、timedOut、aborted 和 stderr.text。后台 jobId 只表明已启动'+(has('job_output')?'，用 job_output 核实 job.status。':'。'))
+    if (has('ops_bash')) lines.push('仅需跨调用保留目录或变量时用 ops_bash 的 persistent:true。')
+  }
+  if (any('edit','write','ops_edit_file','ops_write_file','ops_replace','ops_batch','pwsh','bash','ops_bash'))
+    lines.push('最小改动后核对差异，验证目标行为。区分语法检查、测试和实际运行，说明未覆盖项。')
+  if (!lines.length) return ''
+  lines.push('仅用已声明工具，拒绝后不绕过权限。')
   return lines.join('\n')
 }
 

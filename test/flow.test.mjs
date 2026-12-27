@@ -25,16 +25,21 @@ test('only offer recipes that match the active tools and program mode',()=>{
 })
 test('search deduplicates, limits the sample and retains partial failures',async()=>{
   const matches=['a','a','b','c','d','e'].map((path,i)=>({path,lineNumber:i+1}))
+  const reads=[]
   const result=await run(searchRecipe,{
-    grep:async()=>({matches}),read:async args=>{
+    grep:async arg=>{assert.equal(arg.pattern,'TODO|FIXME');return {matches}},read:async args=>{
+      reads.push(args)
       if(args.file_path==='b') throw new Error('blocked')
-      return args
+      return {lines:[{number:args.offset,text:'context'}],totalLines:100}
     }
   })
   assert.equal(result.files,5)
   assert.equal(result.matches,6)
   assert.equal(result.sample.length,4)
-  assert.deepEqual(result.sample[0],{file_path:'a',offset:1,limit:7})
+  assert.deepEqual(reads[0],{file_path:'a',offset:1,limit:7})
+  assert.equal(reads.length,4)
+  assert.equal(result.moreRanges,1)
+  assert.equal(result.sample[0].text,'1 context')
   assert.match(result.sample[1].error,/blocked/)
 })
 test('shell distinguishes foreground errors from background handles',async()=>{
@@ -47,8 +52,52 @@ test('shell distinguishes foreground errors from background handles',async()=>{
   assert.equal(out.err,'failure')
   for (const kind of ['promoted','background']){
     const handle={kind,jobId:'demo'}
-    assert.equal(await run(checkRecipe,{pwsh:async()=>handle}),handle)
+    assert.deepEqual(await run(checkRecipe,{pwsh:async()=>({...handle,output:'x'.repeat(5000)})}),handle)
   }
+})
+test('search merges unsorted nearby hits and retains distant ranges in the same file',async()=>{
+  const reads=[]
+  const matches=[201,10,12,10,18].map(lineNumber=>({path:'a',lineNumber}))
+  const result=await run(searchRecipe,{
+    grep:async()=>({matches}),
+    read:async args=>{
+      reads.push(args)
+      return {lines:[{number:args.offset,text:'x'.repeat(5000)}],totalLines:230}
+    }
+  })
+  assert.deepEqual(reads,[{file_path:'a',offset:7,limit:15},{file_path:'a',offset:198,limit:7}])
+  assert.equal(result.files,1)
+  assert.equal(result.moreRanges,0)
+  assert.ok(result.sample.every(x=>x.clipped && x.text.length<=1600))
+})
+test('read example compacts each file and retains individual failures',async()=>{
+  const result=await run(inspectRecipe,{read:async ({file_path,offset,limit})=>{
+    assert.equal(offset,1)
+    assert.equal(limit,40)
+    if(file_path==='README.md')throw new Error('x'.repeat(1000))
+    return {lines:[{number:1,text:'{}'}],totalLines:1}
+  }})
+  assert.equal(result[0].error.length,300)
+  assert.equal(result[1].text,'1 {}')
+})
+test('flow separates SDK capabilities, continuation conventions and validation coverage',()=>{
+  const base=workflow(sections(['read','grep','edit','pwsh','ops_status','ops_load_sdk']))
+  assert.match(base,/多关键词/)
+  assert.match(base,/4 项/)
+  assert.match(base,/nextActive/)
+  assert.match(base,/语法检查.*实际运行/)
+  assert.match(base,/exitCode/)
+  assert.doesNotMatch(base,/ops_batch|ops_result|ops_bash|ops_read_files|job_output|data.nextIndex|continuation/)
+  const search=workflow(sections(['ops_grep']))
+  assert.match(search,/scanComplete.*pageComplete.*continuation/)
+  assert.doesNotMatch(search,/ops_load_sdk|ops_read_files|nextIndex/)
+  const files=workflow(sections(['ops_read_files']))
+  assert.match(files,/data.nextIndex/)
+  assert.doesNotMatch(files,/continuation/)
+  assert.match(workflow(sections(['ops_batch'])),/plan.*resume/)
+  assert.match(workflow(sections(['ops_read_pdf'])),/文字层.*\n.*data.nextOffset/)
+  assert.doesNotMatch(workflow(sections(['ops_read_table'])),/PDF|continuation|nextIndex/)
+  assert.doesNotMatch(workflow(sections(['ops_status'])),/ops_batch|data.nextOffset/)
 })
 test('image and job examples extract only the selected details',async()=>{
   assert.deepEqual(await run(imageRecipe,{glob:async()=>({paths:[]})}),{found:0})

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export async function sdkFixture(hostPath) {
+export async function sdkFixture(hostPath, { desktop = false } = {}) {
   const loadHost = name => import(pathToFileURL(resolve(hostPath, name, 'lib/index.js')).href)
   const { projectToolSchema } = await loadHost('dsh-tools')
   const { renderToolsSdk } = await loadHost('dsh-tool-executor-ptc')
@@ -26,19 +26,58 @@ export async function sdkFixture(hostPath) {
     await mod.apply(fixture, typeof mod.Config==='function' ? mod.Config(opt) : opt)
   }
   const native = guides.map(g=>({name:g.name,text:typeof g.text==='function' ? g.text({}) : g.text}))
-  const schemas = definitions.map(def => ({
+  const project = def => ({
     ...projectToolSchema(def, false),
     output: def.output.schema,
-  }))
+  })
+  const schemas = definitions.map(project)
   const expectedTools = ['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view',
     'get_goal', 'create_goal', 'update_goal', 'ask_user_question', 'job_kill', 'job_output', 'job_list', 'read', 'read_image', 'glob', 'grep', 'edit', 'write', 'pwsh', 'working_directory']
   for (const name of expectedTools) assert(schemas.some(s => s.name === name), 'Missing host fixture ' + name)
   const {catalog,outcome}=await import('../src/tools.mjs')
   const {assertSupportedJsonSchema}=await loadHost('dsh-tools')
   for(const tool of Object.values(catalog)) assertSupportedJsonSchema(tool.parameters)
-  const base=['bash','inspect_local_file','load_sdk','status'].map(k=>({
+  const extension=k=>({
     name:'ops_'+k, parameters:catalog[k].parameters, description:catalog[k].description,
     output:catalog[k].schema??outcome
-  }))
-  return { apply, native, schemas, base, renderToolsSdk }
+  })
+  const base=['bash','inspect_local_file','load_sdk','status'].map(extension)
+  const deferred=['stat','read_table','read_docx','read_pdf','replace'].map(extension)
+  const common = { apply, native, schemas, base, deferred, renderToolsSdk }
+  if (!desktop) return common
+
+  // Additional desktop SDK bindings only. No session, network, user skills
+  // or files are requested. The 19-tool guide fixture above stays separate.
+  const providers = new Map(['spawn','fork'].map(name => [name, {
+    name, inheritsParentContext:name === 'fork', capabilities:{agentOptions:true},
+    prepareContinuable() {},
+  }]))
+  const tools = []
+  const ctx = {
+    on() {}, effect:setup=>setup(), get:key=>ctx[key], inject:(_keys,setup)=>setup(ctx),
+    tools:{register(def) { tools.push(def); return () => {} }, get:key=>tools.find(t=>t.name===key)},
+    sessionProjections:{register() {}},
+    systemPrompt:{section() {},context() {},getSectionOrder:()=>1,getContextOrder:()=>1},
+    subagents:{getProvider:key=>providers.get(key),resolveMaxDepth:()=>undefined},
+  }
+  const child = {modelSelection:true, maxDepth:'provider-managed'}
+  for (const [name,opt={}] of [
+    ['subagent-control'],
+    ['subagent',{...child,provider:'spawn',modelDiscovery:true}],
+    ['subagent',{...child,provider:'fork',toolName:'subagent_fork'}],
+    ['workspace-dependencies',{source:resolve(hostPath)}],
+    ['present'], ['todo',{allowParallelInProgress:false}], ['web'], ['skill'],
+  ]) {
+    const mod = await loadHost('dsh-tool-'+name)
+    await mod.apply(ctx, typeof mod.Config === 'function' ? mod.Config(opt) : opt)
+  }
+  const desktopNative = [...schemas,...tools.map(project)]
+  const resident = [...desktopNative,...base]
+  const loaded = [...resident,...deferred]
+  assert.deepEqual(tools.map(t=>t.name).sort(), [
+    'interrupt_agent','list_agents','list_subagent_models','load_workspace_dependencies',
+    'present','send_message','skill','subagent','subagent_fork','todo_write','web_fetch','web_search',
+  ])
+  assert.equal(new Set(loaded.map(t=>t.name)).size, 40)
+  return {...common, desktopNative, resident, loaded}
 }

@@ -12,7 +12,8 @@ if (!hostPath || !tsPath) {
 }
 
 const ts = createRequire(import.meta.url)(resolve(tsPath))
-const { apply, native, schemas, base, renderToolsSdk } = await sdkFixture(hostPath)
+const { apply, native, schemas, base, desktopNative, resident, loaded, deferred, renderToolsSdk } =
+  await sdkFixture(hostPath, {desktop:true})
 
 const hooks = []
 await apply({
@@ -103,7 +104,35 @@ const expanded=renderToolsSdk([...schemas,...base])
 const enhanced=await assemble(expanded)
 checkTypes(expanded,enhanced)
 assert(enhanced.length<original.length)
+// A complete, locally modified member (including its nested field docs)
+// must survive even when the rest of the native SDK is recognized.
+const ask = original.match(/^  \/\*\* [^\n]+ \*\/\n  ask_user_question: \{\n(?:    [^\n]*\n)+  \} & Record<string, JsonValue>;$/m)?.[0]
+assert(ask && !compact.includes(ask), 'Stock ask_user_question was not recognized')
+const custom = ask.replace('questions:', '/** workspace override */\n    questions:')
+assert((await assemble(original.replace(ask, () => custom))).includes(custom))
+const permissionDocs = text => text.split('\n').filter(line => line.includes('sandbox_permissions') ||
+  line.includes('retry asks the user for approval'))
+assert.deepEqual(permissionDocs(compact), permissionDocs(original))
+
+async function measure(bindings) {
+  const before = renderToolsSdk(bindings)
+  const after = await assemble(before)
+  assert.equal(await assemble(after),after)
+  assert.deepEqual(permissionDocs(after),permissionDocs(before))
+  assert(after.includes('type DshLeanDelegate = '))
+  if (bindings === loaded) assert(after.includes('type DshLeanOutcome = '))
+  checkTypes(before,after)
+  return {tools:bindings.length, sdkBefore:before.length, sdkAfter:after.length, saved:before.length-after.length}
+}
+const desktopSdk = {
+  native:await measure(desktopNative),
+  nativePlusBase:await measure(resident),
+  nativePlusBaseAndFive:await measure(loaded),
+  deferred:deferred.map(d=>d.name),
+}
 console.log(JSON.stringify({
+  source:/[\\/]app\.asar[\\/]/i.test(resolve(hostPath))?'app.asar':'directory',
+  desktopSdk,
   withCompatibility:enhanced.length, extraChars:enhanced.length-compact.length,
   tools: schemas.length, sdkBefore: original.length, sdkAfter: compact.length,
   saved: original.length - compact.length, typescript: ts.version,

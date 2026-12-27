@@ -7,6 +7,8 @@ test('DSH bundle points to the shipped patch and a named executable ESM entry',a
   const at=rel=>new URL('../'+rel,import.meta.url)
   assert.equal(pkg.dsh.bundle.patch,'./cordis.patch.yml')
   assert.equal(pkg.exports[pkg.dsh.bundle.patch],pkg.dsh.bundle.patch)
+  assert.equal(pkg.dsh.client.platform,'web')
+  assert.ok(existsSync(at(pkg.exports['./client'])))
   assert.equal(pkg.main,pkg.exports['.'])
   assert.ok(pkg.engines.dsh)
   assert.equal(pkg.type,'module')

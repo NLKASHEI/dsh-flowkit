@@ -107,10 +107,12 @@ try {
   // The only sources here are static, local example strings shipped with the project.
   const AsyncFunction = (async()=>{}).constructor
   const runtime={grep:a=>run('grep',a), read:a=>run('read',a)}
-  const joined=await new AsyncFunction('tools',searchRecipe.replace('"TODO"','"^MARK-"'))(runtime)
+  const joined=await new AsyncFunction('tools',searchRecipe.replace('"TODO|FIXME"','"^MARK-0|^MARK-2"'))(runtime)
   assert.equal(joined.files,2)
   assert.equal(joined.sample.length,2)
-  assert.ok(joined.sample.every(row=>row.lines[1].text.startsWith('MARK-')))
+  assert.ok(joined.sample.every(row=>row.text.includes('2 MARK-') && !row.clipped))
+  assert.equal(joined.moreRanges,0)
+  assert.equal(rgRuns,3,'Two patterns should take one additional search')
   const batch=await new AsyncFunction('tools',inspectRecipe.replace('README.md','alpha.txt'))(runtime)
   assert.equal(batch[0].totalLines,3)
   assert.ok(batch[1].error)

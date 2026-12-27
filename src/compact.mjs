@@ -1,9 +1,13 @@
+import { createHash } from 'node:crypto'
+
 // Rewrite only the display string produced by the PTC SDK renderer.
 // Never mutate the JSON Schemas used for validation, dispatch or registration.
 const MAP = 'interface ToolOutputMap {\n'
 const TASK = 'DshLeanScheduledTask'
 const GOAL = 'DshLeanGoalResult'
 const JOB = 'DshLeanJob'
+const OUTCOME = 'DshLeanOutcome'
+const CHILD = 'DshLeanDelegate'
 const splitUnion = '\n  } | {\n'
 const indent = (s, n) => s.replace(/\n/g, '\n' + ' '.repeat(n))
 
@@ -115,17 +119,110 @@ function jobs(map, aliases) {
   return result
 }
 
+// DSH 2.0.22-next (PTC 0.2.2-rc.1). Match each complete rendered member,
+// including field names, types, defaults and provider-specific wording.
+// A local change anywhere in a member preserves its entire documentation.
+const child = {
+  cwd: '初始目录省略则继承，按当前目录解析相对路径。此后各自切换。',
+  description: '界面显示的任务短述，3–5 个词。',
+  prompt: '按工具说明提供背景。子代理独立运行，立即返回 id，完成时通知。只收结果，子代理用 send_message 汇报，也可用它跟进或续聊。',
+  provider: '与 model 同传，省略时先用子代理默认值，再用兼容的父设置。',
+  reasoning_effort: '模型推理强度 ID。切换路由后省略则用模型默认值。',
+}
+const title = '用用户语言写动作和对象，最多 120 字符。省略时间、状态、ID 和括号后缀。'
+const stockDocs = new Map([
+  ['ask_user_question', ['a122c6402c8ea20aea44', {
+    ask_user_question: '需要确认、选择或补充信息时简短提问。selected 为空且无 custom 表示用户跳过，继续任务，不再追问，不能视为授权。',
+    questions: '继续前要问的问题。', id: '稳定标识，回答原样带回。', question: '具体问题。',
+    header: '短标题，如“确认”。', options: '如有推荐，放首位并在标签后加 "(Recommended)"。',
+    label: '给用户看的短标签。', description: '用一句话说明取舍或影响。', multi_select: '是否多选，默认 false。',
+  }]],
+  ['present', ['db8d0d3ea2856a9b38ad', {
+    present: '需要独立文件（尤其 Office 文档、表格或幻灯片）时，定稿后声明交付。用户打开现有文件，不复制内容。宿主可能回合结束才显示，需提前审阅时在消息内给链接。答复已足够则直接回复。',
+    files: '通常选最重要的 1–2 份，每次最多 4 份。', path: '已有普通文件，相对会话工作目录。', description: '给用户的简述。',
+  }]],
+  ['pwsh', ['8c55080c9f3dec78096f', {
+    pwsh: '每次新建 pwsh -Command，返回 stdout/stderr，过长保留尾部，有完整输出文件时给路径。description 放在 command 前。用 workdir 指定目录，勿用 cd。Windows 用原生路径和 $env:NAME，$env:DSH_* 提供环境信息。勿赋值自动变量，$HOME 与 $home 同为只读。删除或移动前必须核实解析后的绝对目标路径，禁止使用未核实的计算路径。Windows 强杀显示 [exit code: 1] 且无信号，视为中断。遇 [sandbox: file access denied under <mode> mode] 属策略拒绝，禁止绕道重试。Windows 沙箱只读时用 ConstrainedLanguage，workspace-write 通常为 FullLanguage，以宿主策略为准。只读可用 cmdlet、-f、属性及 [string]、[datetime]、[regex]、[guid] 等核心类型。非核心 .NET 静态调用（如 [System.IO.*]::、[math]::）、Add-Type、COM 和反射会报 only core types。两种受限模式都禁止命名管道，子进程捕获输出（如 Node spawn/exec 默认 stdio:pipe）会报 EPERM，inherit、ignore 及 PowerShell 自身管道可用。此时禁止绕道重试，仅可为原命令申请一次扩权或改为不捕获输出。',
+    description: '主动语态，5–10 个词，简述操作供界面显示。', command: 'PowerShell 命令。',
+    timeoutMs: '毫秒，默认值和上限由执行器配置。超时转后台任务，继续运行。',
+    workdir: '默认会话工作区，相对路径从工作区解析。',
+    run_in_background: '立即返回后台 jobId，无超时。用 job_output 取回结果，job_kill 停止。',
+  }]],
+  ['schedule_create', ['871f5f66877dc0ba3b9b', {
+    schedule_create: '创建定时任务，每次按 rrule 向目标会话投递用户消息 prompt。返回任务 id、下次 UTC 时间 scheduledAt 和规则本地时间 scheduledAtLocal。停机后仅补最近一次，崩溃可能重复投递。',
+    title, prompt: '每次投递的指令。',
+    rrule: 'RFC 5545 子集，两行 DTSTART 和 RRULE，用换行分隔。DTSTART 须为存在的当地时间，可在过去，从创建后首次发生开始。UTC 结尾 Z，或 TZID 加 IANA 时区，固定偏移如 UTC+5 写 Etc/GMT-5（符号相反）。TZID 跨夏令时保持当地钟点，不存在的时刻跳过，重复时刻仅取较早一次。单次用 RRULE:FREQ=DAILY;COUNT=1。禁 SECONDLY，BYSECOND 仅一值。COUNT≤1000，更长用以 Z 结尾的 UTC UNTIL。MINUTELY、HOURLY 禁 BY 项，指定钟点用 DAILY 或 WEEKLY 加 BYHOUR、BYMINUTE。BYMONTHDAY、序数 BYDAY 仅 MONTHLY/YEARLY 可用，BYYEARDAY、BYWEEKNO 仅 YEARLY，序数 BYDAY 与 BYWEEKNO 互斥。每个 FREQ 周期在 BYSETPOS 前最多 10080 个候选，BYSETPOS 最多 31 值。例 DTSTART;TZID=Asia/Singapore:20260901T080000\\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1',
+    target: '提醒或跟进用 this_session。独立任务或要求新对话用 new_once（首次新建后复用）或 new（每次新建，每 60 分钟最多一次）。新会话继承当前目录和预设。this_session 和 new_once 等上次结束再投递，期间只保留最新一次。',
+  }]],
+  ['schedule_edit', ['47f00226b5e3c00cbaa9', {
+    schedule_edit: '按 id 修改、暂停、恢复或删除任务。删除不会撤回已排队的消息。',
+    action: 'update 至少提供一个要改的字段，delete 删除任务。', title, prompt: '新的每次投递指令。',
+    rrule: '新规则，格式同 schedule_create。',
+    target: '省略时保留目标及创建设置。传入即替换，选项同 schedule_create，采用当前目录和预设。new_once 会另建会话。',
+    active: 'false 暂停。true 仅在仍有未来触发时间时恢复，否则需新 rrule。',
+    expectedUpdatedAt: '用最近一次返回此任务的 updatedAt。若已变更，返回 schedule_conflict 且不修改。',
+  }]],
+  ['subagent', ['e1447879a06ee3bd73aa', {
+    subagent: '独立上下文，适合研究、分析或局部实现。prompt 须自足，包含所需背景。', ...child,
+  }]],
+  ['subagent_fork', ['14278e0504ae09cc0344', {
+    subagent_fork: '独立处理跟进、审阅等。继承已完成的对话，当前回合不可见，prompt 只需补充新信息。路由变化可能阻止复用继承的上下文前缀。', ...child,
+  }]],
+])
+
+const member = /^  \/\*\* [^\n]+ \*\/\n  (\w+): \{\n(?:    [^\n]*\n)+  \} & Record<string, JsonValue>;$/gm
+function shortenDocs(args, aliases) {
+  const matched = new Set()
+  const result = args.replace(member, (source, key) => {
+    const rule = stockDocs.get(key)
+    if (!rule || createHash('sha256').update(source).digest('hex').slice(0,20) !== rule[0]) return source
+    matched.add(key)
+    return source.replace(/^( +)\/\*\* [^\n]+ \*\/(?=\n\1(\w+)\??: )/gm, (doc, indent, field) =>
+      Object.hasOwn(rule[1], field) ? indent + '/** ' + rule[1][field] + ' */' : doc)
+  })
+  return matched.has('subagent') && matched.has('subagent_fork')
+    ? share(result, aliases, CHILD, key => key === 'subagent' || key === 'subagent_fork')
+    : result
+}
+
+// Only share complete, identical object types. Check expansion before
+// publishing the alias. Individual tool names and descriptions stay in place.
+function share(map, aliases, name, eligible) {
+  const row = /^  (\w+): (\{\n(?:    [^\n]*\n)+  \} & Record<string, JsonValue>);$/gm
+  let body, count = 0
+  const result = map.replace(row, (original, key, value) => {
+    if (!eligible(key, value) || (body && value !== body)) return original
+    body = value
+    count++
+    return '  ' + key + ': ' + name + ';'
+  })
+  if (count < 2 || result.replaceAll(name, () => body) !== map) return map
+  aliases.push('type ' + name + ' = ' + body + ';')
+  return result
+}
+
+function outcomes(map, aliases) {
+  return share(map, aliases, OUTCOME, (key, value) =>
+    key.startsWith('ops_') && value.startsWith('{\n    status: string;\n    data?: Record<string, JsonValue>;') &&
+    !value.includes('/*') && !value.includes('//'))
+}
+
 export function compactSdk(text) {
   if (typeof text !== 'string' || text.length > 2_000_000 ||
-      !text.includes('interface ToolArgsMap {') || [TASK, GOAL, JOB].some(t => text.includes(t))) return text
+      !text.includes('interface ToolArgsMap {') ||
+      [TASK, GOAL, JOB, OUTCOME, CHILD].some(t => text.includes(t))) return text
   const a = text.indexOf(MAP)
   if (a < 0 || a !== text.lastIndexOf(MAP)) return text
   const b = text.indexOf('\n}\n\ntype ToolName = keyof ToolOutputMap', a)
   if (b < a) return text
   const aliases = []
   let map = text.slice(a, b)
-  for (const pass of [schedules, goals, jobs]) map = pass(map, aliases)
-  if (!aliases.length) return text
-  const next = text.slice(0, a) + aliases.join('\n\n') + '\n\n' + map + text.slice(b)
+  for (const pass of [schedules, goals, jobs, outcomes]) map = pass(map, aliases)
+  let prefix = text.slice(0, a)
+  const start = prefix.indexOf('interface ToolArgsMap {\n')
+  if (start >= 0 && start === prefix.lastIndexOf('interface ToolArgsMap {\n') && prefix.endsWith('\n}\n\n')) {
+    prefix = prefix.slice(0, start) + shortenDocs(prefix.slice(start), aliases)
+  }
+  const next = prefix + (aliases.length ? aliases.join('\n\n') + '\n\n' : '') + map + text.slice(b)
   return next.length < text.length ? next : text
 }

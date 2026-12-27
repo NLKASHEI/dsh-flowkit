@@ -1,18 +1,25 @@
 # DSH Prompt Lean
 
-DeepSeek Harness 的工具提示词精简与工作流插件。适用于 **DSH NEXT 桌面版的 TypeScript PTC 预设**。已在 Windows、DSH NEXT 2.0.22-next（内核 0.2.2-rc.1）和 Git for Windows 上验证。
+为 DeepSeek Harness 的 TypeScript PTC 会话提供实时工具进度、按需工具和更短的工具说明。支持 **DSH NEXT 桌面版**，在 Windows、DSH NEXT 2.0.22-next（内核 0.2.2-rc.1）和 Git for Windows 下验证。
 
-日常只挂载 4 个接口。需要查文档、处理多个文件或执行批量计划时，助手再从 16 个扩展接口中选择。使用宿主的工具注册、文件版本检查、后台作业和审批策略。按 OPS 0.5.7 公开的接口约定独立实现，无需安装 OPS。
+## 3.0 使用体验
+
+- **看进度**。运行工具时，输入框附近会显示当前活动、脚本组数、已返回的工具数和宿主报错。并行子调用分别计数，脚本外层单列。结束或取消后自动收起。不请求额外模型，不展示命令、文件路径或工具输出。
+- **看汇报**。主对话连续 4 个工具步骤没有正文，或经过 30 秒，插件会在下一次模型请求前提醒它汇报。后续提醒间隔为 7 步或 45 秒，出现正文后重新计时。单个长命令执行中由进度栏显示状态。模型仍决定是否写正文和采用哪种语言。
+- **控制范围**。咨询和执行分开处理。对明确的可行性提问，提示模型先只读核查。对同范围重复搜索、大量回传或工具失败，每类每轮最多追加一次针对性指引。提示不替代权限控制，需要强制限制写入时请使用宿主的只读模式。
+- **核实结果**。提示模型按实际覆盖范围区分语法、行为测试与实际运行。输入 `/lean` 可分别查看提醒次数、带可见正文的工具步骤、回传字符数和异常。宿主报错、扩展失败、命令异常分别计数。已返回不代表验证成功。
+
+日常挂载 4 个接口，需要时从 16 个扩展接口中加载。保留宿主的工具注册、文件版本检查、后台作业和审批策略。按 OPS 0.5.7 公开的接口约定独立实现，无需安装 OPS。
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v2.0.1](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v2.0.1)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.0](https://github.com/NLKASHEI/dsh-prompt-lean/releases/tag/v3.0.0)。
 
 ~~~text
-github:NLKASHEI/dsh-prompt-lean#v2.0.1
+github:NLKASHEI/dsh-prompt-lean#v3.0.0
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v2.0.1`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v2.0.1/dsh-prompt-lean-2.0.1.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-prompt-lean.git#v3.0.0`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-prompt-lean/releases/download/v3.0.0/dsh-prompt-lean-3.0.0.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/lean bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -21,7 +28,7 @@ github:NLKASHEI/dsh-prompt-lean#v2.0.1
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `lean-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v2.0.1
+dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v3.0.0
 ~~~
 
 ## 日常使用
@@ -36,7 +43,7 @@ dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v2.0.1
 | `/lean examples` | 仅展示适用于当前工具集的 TypeScript 示例 |
 | `/lean off` 和 `/lean on` | 停用或恢复当前代理后续步骤的优化和扩展工具。停用同时清除临时状态 |
 
-首次请求前可能没有统计。计数取自宿主工具结果事件，子调用数量与同时并行的数量含义不同。计数器不保存调用参数或结果。所有开关、临时引用和进程只在当前代理存活期间有效。
+首次请求前可能没有统计。计数取自宿主工具结果事件，子调用数量与同时并行的数量含义不同。计数器不保存调用参数或结果。每轮仅在工具步骤之间发送必要提醒，尊重静默与结构化输出。进度栏随会话回放开关，工具开关、临时引用和进程随当前代理结束释放。
 
 ## 20 个接口
 
@@ -56,7 +63,7 @@ dsh plugin --profile lean-demo add github:NLKASHEI/dsh-prompt-lean#v2.0.1
 
 ### 调用示例
 
-以下是放入不同 `run_code` 步骤的程序片段。每次选择会替换上一批扩展接口，已经开始的步骤继续使用之前的工具快照。
+以下是放入不同 `run_code` 步骤的程序片段。每次选择会替换上一批扩展接口。ops_status 的 active 表示本步可用扩展，nextActive 表示下步选择。
 
 ~~~ts
 return await tools.ops_load_sdk({tools:['stat','read_files','edit_file']})
@@ -92,17 +99,19 @@ return await tools.ops_bash({description:'核验之前的环境',persistent:true
 
 ## 提示词与开销
 
-只在发送给模型的文本中合并定时任务、目标和作业的重复返回类型。只有与已知原文匹配的原生工具说明才会重写。用户自定义文字保持原样。已知的审批策略切换通知会说明它仅涉及工具审批。普通主对话另有进度指引，实际发言由模型决定。
+保留 DSH 身份、权限、用户自定义段和原生工具。对已知版本的内置说明按完整指纹匹配，合并重复类型，保留原始参数约束和运行时校验。版本或自定义说明不匹配时保留对应原文。审批切换通知只改写已识别的自动通知。主对话中的运行提醒使用带来源标记的上下文，随会话记录保存，不伪造助手回复。工具统计不保存参数、正文或路径。
 
-原版 DSH NEXT 2.0.22-next 的 19 个工具离线样本，TypeScript 6.0.3 双向检查了重构前后的参数、工具名、调用及返回类型。
+以下是 DSH NEXT 2.0.22-next 原版 `app.asar` 的离线 PTC 样本。TypeScript 6.0.3 双向检查了工具名、参数和返回类型。
 
-| SDK 样本 | 声明字符数 |
-| --- | ---: |
-| 原生 19 项 | 40,822 |
-| 仅精简原生声明 | 21,075 |
-| 精简后加 4 个常驻接口 | 23,170 |
+| 工具组合 | 原始 SDK 字符数 | Lean 3.0 字符数 |
+| --- | ---: | ---: |
+| 31 个原生工具 | 50,729 | 23,388 |
+| 加 4 个常驻接口 | 53,037 | 25,550 |
+| 再加载 5 个扩展 | 56,072 | 27,660 |
 
-常驻增加 2,095 字符，合计比原生样本减少 43.2%。计入样本工具说明、进度和工具流程时，总计从 42,659 降至 25,122 字符，减少约 41.1%。按需加载的工具另计。字符统计不代表完整对话的 token、延迟、费用或成功率。没有调用付费模型。
+同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.0 减少约 22.8%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
+
+`scripts/verify-host.mjs` 复测上述三组声明。`scripts/verify-runtime.mjs` 检查审批通知、任务范围、步骤提醒、开关及子代理隔离。通过桌面 Electron 的 Node 模式运行 `test/client.test.mjs` 并将 DSH_TEST_APP 指向应用归档，可验证会话事件、客户端模块与 React 渲染，界面插槽使用模拟环境。
 
 ## 本地开发和旧版手工安装
 

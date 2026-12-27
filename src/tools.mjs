@@ -12,7 +12,9 @@ const {inspect_local_file,...files}=fileTools
 const extra={...files,...searchTools,...documentTools,...batchTools}
 const names=Object.keys(extra)
 const object={type:'object'}
-export const outcome={type:'object',properties:{status:{type:'string'},data:object,error:object,continuation:{type:'string'}},required:['status']}
+const strings={type:'array',items:{type:'string'}}
+const flag={type:'boolean'}
+export const outcome={type:'object',properties:{status:{type:'string'},data:object,error:object,continuation:{type:'string'},coverage:object},required:['status']}
 const interactive=new Set(['write_file','edit_file','replace','move','remove','copy','batch'])
 const nativeShell=process.platform==='win32'?'pwsh':'bash'
 function required(key) {
@@ -25,14 +27,22 @@ function required(key) {
 export const catalog={
   bash:shellTool, inspect_local_file,
   load_sdk:{
-    description:'需要扩展工具时传 1–5 个原名，下一步通过 tools.ops_原名 调用。每次替换上批。可选 '+names.join(', '),
+    description:'传 1–5 个原名替换下一步扩展。可选 '+names.join(', '),
     parameters:{type:'object',properties:{tools:{type:'array',items:{type:'string'}}},required:['tools'],additionalProperties:false}},
-  status:{description:'本会话已启用的工具及 Bash 状态。',parameters:{type:'object',properties:{},additionalProperties:false},schema:object},
+  status:{
+    description:'active 为本步扩展，nextActive 为下步选择，available 为可加载原名。',
+    parameters:{type:'object',properties:{},additionalProperties:false},
+    schema:{type:'object',properties:{active:strings,nextActive:strings,available:strings,bash:flag,persistent:flag}},
+  },
   ...extra
+}
+function errorStatus(code) {
+  if (/DENIED|PERMISSION|FORBIDDEN|ACCESS|RESTRICTED|^EPERM$|^EACCES$/.test(code)) return 'rejected'
+  return /CONFLICT|STALE|EXISTS|^EEXIST$/.test(code)?'conflict':'error'
 }
 function failure(err) {
   const code=String(err?.code??'OPERATION_FAILED')
-  return {status:/DENIED|PERMISSION|FORBIDDEN|ACCESS/.test(code)?'rejected':/CONFLICT|STALE|EXISTS/.test(code)?'conflict':'error',
+  return {status:errorStatus(code),
     error:{code,message:String(err?.message??err).slice(0,1200),effectState:err?.effectState??'none',retry:'never'}}
 }
 
@@ -48,7 +58,7 @@ export function registerTools(ctx,host,disabled,config={}) {
   },bashPath)
   ctx.effect(()=>()=>shell.close())
   function state(agent) {
-    if(!states.has(agent)) states.set(agent,{active:new Set(),records:createRecords()})
+    if(!states.has(agent)) states.set(agent,{nextActive:new Set(),records:createRecords()})
     return states.get(agent)
   }
   function allowed(key,agent,toolSet) {
@@ -56,7 +66,7 @@ export function registerTools(ctx,host,disabled,config={}) {
     return required(key).every(name=>ctx.tools.get(name,agent,toolSet))
   }
   function visible(key,agent) {
-    if(!agent || (Object.hasOwn(extra,key) && !states.get(agent)?.active.has(key))) return false
+    if(!agent || (Object.hasOwn(extra,key) && !states.get(agent)?.nextActive.has(key))) return false
     const scope=ctx.tools.selectExecutor(agent)
     return !!scope.sections?.some(s=>s.name==='tools:sdk') && allowed(key,agent)
   }
@@ -78,12 +88,18 @@ export function registerTools(ctx,host,disabled,config={}) {
           if(invalid.length) throw Object.assign(new Error(invalid.slice(0,3).join(' ')),{code:'INVALID_ARGUMENT'})
           const local=state(agent)
           const eligible=n=>Object.hasOwn(extra,n)&&allowed(n,agent,toolSet)&&!!ctx.tools.get('ops_'+n,agent)
-          if(key==='status') return {active:[...local.active].filter(eligible),available:names.filter(eligible),
-            bash:!!bashPath && allowed('bash',agent,toolSet),persistent:shell.active(agent)}
+          if(key==='status'){
+            // An admitted step cannot be changed by load_sdk. Without a set
+            // tools.get() returns registrations, including inactive tools.
+            const current=name=>!!toolSet && !!ctx.tools.get('ops_'+name,agent,toolSet)
+            return {active:names.filter(current),nextActive:[...local.nextActive].filter(eligible),
+              available:names.filter(eligible),bash:current('bash') && allowed('bash',agent,toolSet),
+              persistent:shell.active(agent)}
+          }
           if(key==='load_sdk'){
             const next=[...new Set(args.tools)]
             if(!next.length || args.tools.length>5 || !next.every(eligible)) throw Object.assign(new Error('请指定 1 至 5 个可用原名，详见 ops_status。'),{code:'INVALID_ARGUMENT'})
-            local.active=new Set(next)
+            local.nextActive=new Set(next)
             return {status:'completed',data:{status:'completed',tools:next,nextTurn:true}}
           }
           if(key==='result') return await item.run(args,null,local,exec)
@@ -94,7 +110,12 @@ export function registerTools(ctx,host,disabled,config={}) {
           }
           const io=await hostIO(ctx,host,exec)
           if(key==='bash') return await runBash(args,io,exec,shell,bashPath)
-          return await item.run(args,io,local,exec)
+          const result=await item.run(args,io,local,exec)
+          if(!interactive.has(key)) signal.throwIfAborted()
+          // Some parsers encode host failures as values instead of throwing.
+          // Never collapse a partial page or an uncertain write into an error.
+          return result?.status==='error' && result.error?.code
+            ? {...result,status:errorStatus(result.error.code)} : result
         } catch(e) {
           if(signal.aborted || key==='bash') throw e
           return failure(e)
@@ -111,8 +132,8 @@ export function registerTools(ctx,host,disabled,config={}) {
       await shell.reset(agent)
     },
     status(agent) {
-      const n=states.get(agent)?.active.size??0
-      return '扩展接口已加载 '+n+' / '+names.length+'。持久 Bash '+(!bashPath?'不可用':shell.active(agent)?'运行中':'待命')+'。'
+      const n=states.get(agent)?.nextActive.size??0
+      return '下步已选择扩展接口 '+n+' / '+names.length+'。持久 Bash '+(!bashPath?'不可用':shell.active(agent)?'运行中':'待命')+'。'
     }
   }
 }

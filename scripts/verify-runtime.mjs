@@ -69,14 +69,33 @@ try {
   assert.ok(!child.sections.some(s=>s.name==='prompt-lean:progress'))
   const cmd=ctx.get('commands').find(agent,'lean')
   assert.ok(cmd, 'lean command not registered')
+  const enter=step=>ctx.waterfall('agent/pre-step',{agent,turn:2,step},
+    async()=>({kind:'enter',messages:step===1 ? [{role:'user',source:{kind:'user'},
+      content:[{type:'text',text:'如果我想调整图表，可以吗？'}]}] : []}))
+  function emit(event) {
+    session.append(event.type,event.data)
+    ctx.emit('session/event',session,{...event,seq:session.seq-1})
+  }
+  emit({type:'turn/start',data:{turn:2}})
+  const initial=await enter(1)
+  assert.equal(initial.messages.at(-1).source.kind,'dsh-prompt-lean')
+  for(let i=1;i<=4;i++){
+    emit({type:'assistant/message',time:Date.now(),
+      data:{turn:2,step:i,message:{content:[{type:'tool-call'}]}}})
+    const r=await enter(i+1)
+    assert.equal(r.messages.length,i===4?1:0)
+    if(i===4)assert.match(r.messages[0].content[0].text,/可见正文/)
+  }
+  emit({type:'turn/end',data:{turn:2}})
+  assert.equal((await enter(6)).messages.length,0)
   const status=cmd.handler({agent,rawInput:''})
   assert.ok(status.text.includes(String(lean.length)))
   cmd.handler({agent,rawInput:'off'})
   assert.equal((await sys.assemble({agent})).sections.find(s=>s.name==='tools:sdk').text,sdk)
   cmd.handler({agent,rawInput:'on'})
   assert.equal((await sys.assemble({agent})).sections.find(s=>s.name==='tools:sdk').text,lean)
-  console.log(JSON.stringify({command:true,runtime:process.versions.node,approval:log.map(e=>e.data.policy),notices:msgs.length,
-    sdkBefore:sdk.length,sdkAfter:lean.length,progress:true,childSkipped:true}))
+  console.log(JSON.stringify({command:true,runtime:process.versions.node,approval:log.filter(e=>e.type==='approval/policy').map(e=>e.data.policy),notices:msgs.length,
+    sdkBefore:sdk.length,sdkAfter:lean.length,progress:true,stepReminder:true,childSkipped:true}))
 }finally{
   try{if(ctx) await ctx.fiber.dispose()}finally{rmSync(work,{recursive:true,force:true})}
 }

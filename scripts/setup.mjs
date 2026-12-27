@@ -29,7 +29,7 @@ const managed = beginAt >= 0 && endAt>beginAt
 const list = dir=>readdirSync(join(root,dir),{withFileTypes:true}).flatMap(entry=>{
   const path=dir+'/'+entry.name
   if(entry.isDirectory()) return list(path)
-  if(!entry.isFile() || (dir==='src' && !path.endsWith('.mjs'))) throw Error('Unexpected local file '+path)
+  if(!entry.isFile() || (dir==='src' && !path.endsWith('.mjs') && path!=='src/client.js')) throw Error('Unexpected local file '+path)
   return [path]
 })
 const relative = ['package.json',...list('src').sort(),...list('vendor').sort()]

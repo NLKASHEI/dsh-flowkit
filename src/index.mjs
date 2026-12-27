@@ -1,3 +1,5 @@
+import { monitor, progressText, scopeText } from './session.mjs'
+import { mountProgress } from './client-state.mjs'
 import manifest from '../package.json' with {type:'json'}
 import { writeFileSync } from 'node:fs'
 import { mountTools } from './tools.mjs'
@@ -8,7 +10,6 @@ export const name = 'dsh-prompt-lean'
 export const inject = ['systemPrompt']
 
 const sectionName = 'prompt-lean:progress'
-const progressText = '工具审批与沟通分开处理。长任务开始时简述计划，取得实质进展、遇到阻碍或长时间执行时，用一两句向用户说明进度和下一步，然后继续。简单任务直接回答。影响结果的关键歧义仍需澄清。遵守用户要求的语言、风格、静默及输出格式。'
 const policyLabel = {
   'ask the user for approval': 'ask',
   'never ask the user for approval': 'never',
@@ -37,44 +38,14 @@ function rootConversation(original, context) {
   const header = context?.agent?.session?.header
   if (!context?.agent || header?.delegationDepth > 0 || context.agent.parent ||
       header?.outputSchema || context.outputSchema || header?.isSeeded === true) return false
-  return !original.sections.some(s => s.complete || s.name === sectionName ||
+  return !original.sections.some(s => s.complete || s.name === sectionName || s.name === 'prompt-lean:scope' ||
     s.name === 'tool:structured_output' || s.name === 'tool:report' ||
     s.name?.startsWith('subagent:') || s.name?.startsWith('progress-updates:'))
 }
 
 const count = sections => sections.reduce((n,s)=>n+(typeof s.text==='string'?s.text.length:0),0)
 
-// Observe finalized results only. Keep bounded counters, never arguments, content or paths.
-function observe(ctx, disabled) {
-  const meters = new WeakMap()
-  ctx.on('tools/result', (exec, result) => {
-    const agent = exec?.agent
-    if (!agent || typeof agent !== 'object' || disabled.has(agent)) return
-    let meter = meters.get(agent)
-    if (!meter) {
-      meter = {runs:0, nested:0, reads:0, peak:0, direct:0, errors:0, pending:new Map()}
-      meters.set(agent, meter)
-    }
-    if (result?.isError) meter.errors++
-    const root = exec.rootCallId ?? exec.callId
-    if (exec.parent !== undefined) {
-      meter.nested++
-      if (exec.name === 'read') meter.reads++
-      if (root !== undefined) {
-        const n = (meter.pending.get(root) ?? 0) + 1
-        meter.pending.set(root, n)
-        if (meter.pending.size > 128) meter.pending.delete(meter.pending.keys().next().value)
-      }
-    } else if (exec.name === 'run_code') {
-      meter.runs++
-      meter.peak = Math.max(meter.peak, meter.pending.get(root) ?? 0)
-      meter.pending.delete(root)
-    } else meter.direct++
-  })
-  return meters
-}
-
-function command(ctx, stats, disabled, meters, api) {
+function command(ctx, stats, disabled, tracker, api) {
   if (typeof ctx.inject !== 'function') return
   ctx.inject(['commands'], child => {
     child.commands.register({
@@ -89,7 +60,7 @@ function command(ctx, stats, disabled, meters, api) {
           if (key==='off') {disabled.add(agent); api.reset?.(agent,true).catch(e=>ctx.logger?.warn?.(e.message))}
           else disabled.delete(agent)
           stats.delete(agent)
-          meters.delete(agent)
+          tracker.reset(agent)
           return {kind:'success',text:'本会话后续请求的提示词优化已'+(key==='off'?'关闭。':'开启。')+'权限和历史记录保持原样。'}
         }
         const data=stats.get(agent)
@@ -101,8 +72,11 @@ function command(ctx, stats, disabled, meters, api) {
         if (key && key!=='status') return {kind:'error',text:'支持 /lean、/lean examples、/lean bash、/lean reset、/lean on、/lean off。'}
         if (disabled.has(agent)) return ok('本会话已关闭优化。使用 /lean on 恢复。')
         if (!data) return ok('插件已加载，尚未组装本会话的下一次请求。')
-        const m=meters.get(agent)
-        const usage=m ? '\n本会话已完成 run_code '+m.runs+' 次，子调用 '+m.nested+' 次（其中读文件 '+m.reads+' 次），单次最多 '+m.peak+' 个子调用。其他直接调用 '+m.direct+' 次，错误结果共 '+m.errors+' 个。' : ''
+        const m=tracker.meters.get(agent)
+        const usage=m ?
+          '\n本会话已完成 run_code '+m.runs+' 次，子调用 '+m.nested+' 次（其中读文件 '+m.reads+' 次），单次最多 '+m.peak+' 个子调用。其他直接调用 '+m.direct+' 次，错误结果共 '+m.errors+' 个。'+
+          '扩展失败 '+m.failed+' 次，命令异常 '+m.exits+' 次。'+
+          '\n顶层工具回传 '+m.chars+' 字符。进度提醒 '+m.reminders+' 次，带可见正文的工具步骤 '+m.reports+' 次。' : ''
         return ok('最近一次组装的提示词段共 '+data.before+' → '+data.after+' 字符，'+
           '净变化 '+(data.after-data.before)+'。计量在变量展开前，仅供比较。'+
           '\n工具声明 '+data.sdkBefore+' → '+data.sdkAfter+' 字符。可用 /lean examples 查看示例。'+usage+(api.status?'\n'+api.status(agent):''))
@@ -114,6 +88,8 @@ function command(ctx, stats, disabled, meters, api) {
 export function apply(ctx, config = {}) {
   if (config.enabled === false) return
   const stats=new WeakMap(), disabled=new WeakSet()
+  const tracker=monitor(ctx,config,disabled,stats)
+  mountProgress(ctx,config)
   const api=mountTools(ctx,disabled,config)
   const flow=config.flow!==false
   let lastInput, lastResult
@@ -150,11 +126,13 @@ export function apply(ctx, config = {}) {
             changed=true
           }
         }
-        if (config.progress !== false && root) {
-          sections.push({name:sectionName,text:progressText,interpolate:false})
+        const progress=config.progress!==false
+        if (root && (progress || (flow && sdkBefore))) {
+          const text=[flow && scopeText,progress && progressText].filter(Boolean).join('\n')
+          sections.push({name:progress?sectionName:'prompt-lean:scope',text,interpolate:false})
           changed=true
         }
-        if (agent && typeof agent==='object') stats.set(agent,{before:count(original.sections),after:count(sections),
+        if (agent && typeof agent==='object') stats.set(agent,{root,before:count(original.sections),after:count(sections),
           sdkBefore,sdkAfter,examples:flow && sdkBefore?availableExamples(sections,original.tools):[]})
         return changed ? {...original,sections} : original
       } catch {
@@ -162,15 +140,17 @@ export function apply(ctx, config = {}) {
       }
     })
   }
-  if (config.approval !== false) {
+  if (config.approval !== false || config.progress !== false || flow) {
     ctx.on('agent/pre-step', async (payload,next) => {
       const result=await next()
       if (disabled.has(payload?.agent) || result?.kind!=='enter' || !Array.isArray(result.messages)) return result
-      const messages=result.messages.map(clarifyNotice)
+      const messages=config.approval===false ? result.messages : result.messages.map(clarifyNotice)
+      const hint=tracker.prepare(payload,messages)
+      if (hint) return {...result,messages:[...messages,hint]}
       return messages.some((m,i)=>m!==result.messages[i]) ? {...result,messages} : result
     })
   }
-  if (config.command!==false && typeof ctx.inject==='function') command(ctx,stats,disabled,observe(ctx,disabled),api)
+  if (config.command!==false && typeof ctx.inject==='function') command(ctx,stats,disabled,tracker,api)
   ctx.logger?.info?.('dsh-prompt-lean '+manifest.version+' ready')
   // Only the standalone desktop install has this versioned directory layout.
   // Keep one local receipt for --status, with no prompts, paths or account data.
