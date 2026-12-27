@@ -140,7 +140,6 @@ async function* walk(args, io, s) {
 }
 
 function page(args, s, items, extra, fingerprint) {
-  const limit = args.limit ?? 100
   let offset = args.offset ?? 0
   const matchedObserved = extra.matches ?? items.length
   const query = Object.keys(args).sort().filter(k => !['offset','continuation'].includes(k)).map(k => [k,args[k]])
@@ -153,11 +152,18 @@ function page(args, s, items, extra, fingerprint) {
     offset = +token[1]
     range(offset, 0, items.length)
   }
+  // A narrow first page must not change the query fingerprint or strand rows
+  // if the scan was incomplete and no continuation can be issued.
+  const sample = s.scanComplete && offset === 0 && extra.logHint
+  let limit = args.limit ?? 100
+  if (sample) limit = Math.min(limit, sample === 'empty-fields' ? 3 : 12)
   const out = []
-  let bytes = 2048, pageComplete = true
+  let bytes = 2048, pageComplete = !extra.keysTruncated
   for (let i = offset; i < items.length && out.length < limit; i++) {
     const row = items[i]
-    if ((bytes += 1 + size(row)) > pageBytes) { pageComplete = false; break }
+    // Even a single UTF-8 row can exceed the smaller preview budget.
+    const budget = sample && out.length ? 8192 : pageBytes
+    if ((bytes += 1 + size(row)) > budget) { pageComplete = false; break }
     out.push(row)
     if (row.truncatedInLine || row.contextTruncated) pageComplete = false
   }
@@ -171,7 +177,7 @@ function page(args, s, items, extra, fingerprint) {
     Object.assign(data, { total: items.length, omitted: Math.max(0, items.length - next), matchedTotal: matchedObserved })
     if (more && out.length) Object.assign(data, { nextOffset: next, continuation: next + ':' + id() })
   }
-  if (!s.scanComplete || !pageComplete) data.nextAction = 'Narrow the search or inspect skipped files and truncated lines.'
+  if (!s.scanComplete || !pageComplete) data.nextAction ??= 'Narrow the search or inspect skipped files and truncated lines.'
   return { status: complete ? 'completed' : 'partial', data,
     ...(data.continuation ? { continuation: data.continuation } : {}),
     coverage: { scannedFiles: s.scannedFiles, matchedCount: matchedObserved, isComplete: complete, truncatedBy: data.truncatedBy } }
@@ -211,7 +217,7 @@ async function* texts(args, io, s, replace = false) {
 
 // Log projection is opt-in. Filter full lines in the worker, before the
 // response budget. Keep physical source line numbers even for sparse matches.
-function logProjector({logFormat, fields, where = []}) {
+function logProjector({logFormat, fields, where = []}, preview) {
   const terms = where.map(term => [term.slice(0,term.indexOf('=')),term.slice(term.indexOf('=')+1)])
   return line => {
     let row
@@ -229,6 +235,14 @@ function logProjector({logFormat, fields, where = []}) {
     for (const [key,value] of terms) {
       if (!Object.hasOwn(row,key) || typeof row[key] === 'object' && row[key] !== null || String(row[key]) !== value) return
     }
+    if (preview) {
+      for (const key of Object.keys(row)) {
+        if (preview.keys.includes(key)) continue
+        if (!key || key.length > 128 || preview.keys.length >= 24) preview.keysTruncated = true
+        else preview.keys.push(key)
+      }
+      return ''
+    }
     const picked = Object.fromEntries(fields.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]))
     try { return JSON.stringify(picked) } catch { return null }
   }
@@ -238,7 +252,8 @@ function logProjector({logFormat, fields, where = []}) {
 // block the plugin thread. Native single-line searches use the host's rg.
 function workerSearch({args, sources}) {
   const regex = new RegExp(args.pattern, 'u' + (args.caseInsensitive ? 'i' : '') + (args.multiline ? 'gm' : ''))
-  const matches = [], project = args.logFormat && logProjector(args)
+  const preview = args.outputMode === 'keys' ? {keys:[], keysTruncated:false} : undefined
+  const matches = [], project = args.logFormat && logProjector(args, preview)
   let cost = 0, invalidRows = 0
   for (const {path, text} of sources) {
     let lineNumber = 1, cursor = 0
@@ -253,11 +268,11 @@ function workerSearch({args, sources}) {
       const line = project ? project(raw) : raw
       if (line === null) invalidRows++
       if (line == null) continue
-      if (matches.length >= 20000 || (cost += line.length + path.length) > 4 * MiB) return { matches, invalidRows, truncated: true }
+      if (matches.length >= 20000 || (cost += line.length + path.length) > 4 * MiB) return { matches, invalidRows, preview, truncated: true }
       matches.push({path, lineNumber:number, line})
     }
   }
-  return { matches, invalidRows }
+  return { matches, invalidRows, preview }
 }
 if (workerData?.kind === 'lean-search-worker') {
   try { parentPort.postMessage(workerSearch(workerData)) }
@@ -282,6 +297,7 @@ async function isolated(args, io, s) {
     if (result.invalid) fail('INVALID_PATTERN', 'Use a JavaScript regular expression for hidden, log or multiline searches')
     if (result.timeout || result.truncated) stop(s, result.timeout ? 'time' : 'scan-budget')
     if (result.invalidRows) { s.invalidRows = result.invalidRows; s.scanComplete = false }
+    s.preview = result.preview
     return result.matches
   } finally {
     clearTimeout(timer)
@@ -323,17 +339,34 @@ function preview(text) {
   const bytesTotal = Buffer.byteLength(text)
   return { text:head, truncatedInLine:true, bytesTotal, bytesOmitted:bytesTotal-Buffer.byteLength(head) }
 }
+// The projector serializes a missing selection as '{}'. Check every observed
+// match, including rows beyond the page. A real "line" key is valid.
+function logFeedback(args, rows, {preview,scanComplete}) {
+  if (args.outputMode === 'keys') {
+    if (preview?.keysTruncated) preview.nextAction = 'Narrow the query to inspect up to 24 keys of 1–128 characters.'
+    return preview ?? {keys:[]}
+  }
+  if ((args.outputMode ?? 'content') !== 'content' || !rows.length) return
+  if (rows.every(r => r.line === '{}')) return {logHint:'empty-fields',
+    nextAction:'已匹配的行中未找到所选字段。物理行号在 items[].line。用 outputMode="keys" 代替 fields 查看键名，再按 data.keys 重选。'}
+  if (!args.where?.length && rows.length > 100 && !args.offset && !args.continuation) return {logHint:'wide-query',
+    nextAction:'结果较多，优先加 where:["key=value"] 筛选。'+(scanComplete ? '需要全量时用原参数和 continuation 续页。' : '扫描未完成，请核对遗漏和解析失败。')}
+}
+
 async function grep(args, io, s) {
   check(typeof args.pattern === 'string' && args.pattern.length && args.pattern.length <= 8192, 'Expected a nonempty regex up to 8192 characters')
   const before = args.beforeContext ?? 0, after = args.afterContext ?? 0
   range(before, 0, 32); range(after, 0, 32)
   const log = args.logFormat !== undefined
-  if (log || args.fields !== undefined || args.where !== undefined) {
+  const keysOnly = args.outputMode === 'keys'
+  if (log || keysOnly || args.fields !== undefined || args.where !== undefined) {
     const {fields, where = []} = args
     check(['jsonl','kv'].includes(args.logFormat) && !args.multiline && !before && !after &&
       args.lineNumbers !== false && args.outputMode !== 'definitions', 'Log fields require jsonl or kv, one physical line, no context')
-    check(Array.isArray(fields) && fields.length && fields.length<=24 &&
-      fields.every(k=>typeof k==='string' && k.length && k.length<=128), 'Select 1–24 top-level fields')
+    if (keysOnly) check(fields === undefined, 'Omit fields for outputMode="keys"')
+    else check(Array.isArray(fields) && fields.length && fields.length<=24 &&
+      fields.every(k=>typeof k==='string' && k.length && k.length<=128),
+      'Select 1–24 top-level fields, or omit fields and use outputMode="keys" to inspect names')
     check(Array.isArray(where) && where.length<=16 && where.every(t=>typeof t==='string' &&
       t.length<=1024 && t.indexOf('=')>0), 'Use up to 16 key=value filters')
   }
@@ -349,7 +382,7 @@ async function grep(args, io, s) {
       (args.offset ?? 0)+(args.limit ?? 100) <= items.length) { stop(s,'row-limit'); break }
     matches++
     counts.set(path, (counts.get(path) ?? 0) + 1)
-    if (['count','files_with_matches','summary'].includes(mode)) continue
+    if (keysOnly || ['count','files_with_matches','summary'].includes(mode)) continue
     const output = log && text.length <= 2048 ? {fields:JSON.parse(text)} : preview(text)
     const item = {path, ...(args.lineNumbers === false ? {} : {line}), ...output, ...(kind ? {kind} : {})}
     if (before || after) {
@@ -385,7 +418,7 @@ async function grep(args, io, s) {
     for (const [path,count] of counts) items.push(mode === 'count' ? {path,count} : {path})
   }
   return page(args,s,items,{ matches, files:counts.size, scope:fallback ? 'bounded-walk' : 'native-rg',
-    ...(log ? {invalidRows:s.invalidRows ?? 0} : {}),
+    ...(log ? {invalidRows:s.invalidRows ?? 0, ...logFeedback(args,rows,s)} : {}),
     ...(fallback ? {} : {scannedFilesBasis:'observed matching files'}) },rows)
 }
 
@@ -440,9 +473,9 @@ export const searchTools = {
     { path, pattern:glob, kind:choice('file','directory','all'), outputMode:choice('paths','details'),
       sort:choice('path','modified'), ...paging },list),
   grep: tool('Find text with host ripgrep. Multiline, log or hidden searches use bounded JavaScript regex. Definitions are heuristic.',
-    { path, pattern:string('One regex.'), glob, outputMode:choice('files_with_matches','content','count','summary','definitions'),
+    { path, pattern:string('One regex.'), glob, outputMode:choice('files_with_matches','content','count','summary','definitions','keys'),
       logFormat:choice('jsonl','kv'),
-      fields:{type:'array',items:string('Top-level key'),description:'Required in log mode. Return only these keys in items[].fields with line. Check invalidRows and truncatedInLine.'},
+      fields:{type:'array',items:string('Top-level key'),description:'Log keys only. items[].line is automatic. Omit fields for outputMode="keys" to see data.keys without values.'},
       where:{type:'array',items:string('key=value'),description:'Log mode only. Exact AND after regex. kv uses whitespace-separated key=value tokens.'},
       caseInsensitive:flag('Ignore case.'), lineNumbers:flag('Include line numbers, default true.'),
       beforeContext:integer('0–32 lines.'), afterContext:integer('0–32 lines.'), multiline:flag('Match across lines.'),

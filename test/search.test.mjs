@@ -176,3 +176,111 @@ test('invalid log filters cannot silently fall back to full-line grep', async ()
   }
   assert.deepEqual(io.reads,[])
 })
+
+test('empty projections diagnose metadata and retain a resumable line sample', async () => {
+  const {files,io}=fixture()
+  files.set('events.log','id=101 private=hidden\n'.repeat(820))
+  const args={path:'events.log',pattern:'.',logFormat:'kv',fields:['line'],limit:1000}
+  const first=await grep.run(args,io)
+  assert.equal(first.status,'partial')
+  assert.equal(first.data.logHint,'empty-fields')
+  assert.match(first.data.nextAction,/line.*keys/)
+  assert.doesNotMatch(JSON.stringify(first),/private|hidden/)
+  assert.equal(first.data.matchedTotal,820)
+  assert.deepEqual(first.data.items.map(r=>r.line),[1,2,3])
+  assert.equal(first.data.omitted,817)
+  const tail=await grep.run({...args,continuation:first.continuation},io)
+  assert.equal(tail.data.items[0].line,4)
+  assert.equal(tail.data.items.at(-1).line,820)
+  assert.equal(tail.data.complete,true)
+  for(const outputMode of ['count','summary','files_with_matches']) {
+    const {data}=await grep.run({...args,outputMode},io)
+    assert.equal(data.logHint,undefined)
+    assert.equal(data.matches,820)
+  }
+})
+
+test('sparse or real line fields are not mistaken for empty projections',async()=>{
+  const {files,io}=fixture()
+  files.set('rows','{}\n{"line":0}\n{"line":false}\n{"line":null}\n{"line":""}')
+  const args={path:'rows',pattern:'.',logFormat:'jsonl',fields:['line','other'],limit:1}
+  const a=await grep.run(args,io)
+  assert.equal(a.data.logHint,undefined)
+  assert.deepEqual((await grep.run({...args,continuation:a.continuation},io)).data.items[0],
+    {path:'rows',line:2,fields:{line:0}})
+  const b=await grep.run({...args,where:['other=x']},io)
+  assert.equal(b.data.matches,0)
+  assert.equal(b.data.logHint,undefined)
+  files.set('rows','bad\n{}\n')
+  const c=await grep.run(args,io)
+  assert.equal(c.data.invalidRows,1)
+  assert.equal(c.data.scanComplete,false)
+  assert.equal(c.data.matchedTotal,undefined)
+  assert.equal(c.continuation,undefined)
+  assert.equal(c.data.items[0].line,2)
+})
+
+test('a broad first page is small, accurate and resumable with the original query',async()=>{
+  const {files,io}=fixture()
+  files.set('events',Array.from({length:1100},(_,id)=>JSON.stringify({id,env:'prod'})).join('\n'))
+  const args={path:'events',pattern:'.',logFormat:'jsonl',fields:['id'],limit:1000}
+  const first=await grep.run(args,io)
+  assert.equal(first.status,'partial')
+  assert.equal(first.data.logHint,'wide-query')
+  assert.match(first.data.nextAction,/where.*continuation/)
+  assert.equal(first.data.scanComplete,true)
+  assert.equal(first.data.items.length,12)
+  assert.equal(first.data.omitted,1088)
+  assert.equal(first.data.matchedTotal,1100)
+  assert.equal(args.limit,1000)
+  const next={...args,continuation:first.continuation}
+  await assert.rejects(grep.run({...next,where:['id=1']},io),{code:'SEARCH_STALE'})
+  const second=await grep.run(next,io)
+  const last=await grep.run({...args,continuation:second.continuation},io)
+  assert.equal(last.status,'completed')
+  assert.deepEqual([first,second,last].flatMap(r=>r.data.items.map(i=>i.fields.id)),
+    Array.from({length:1100},(_,i)=>i))
+  const filtered=await grep.run({...args,where:['env=prod']},io)
+  assert.equal(filtered.data.items.length,1000)
+  assert.equal(filtered.data.logHint,undefined)
+  assert.equal((await grep.run({...args,limit:2},io)).data.items.length,2)
+})
+
+test('explicit key discovery returns bounded names after filtering, never values or raw rows',async()=>{
+  const {files,io}=fixture()
+  files.set('rows','kind=no skip=hidden\nkind=yes a=hidden\nkind=yes a=hidden b=42\n')
+  const args={path:'rows',pattern:'.',logFormat:'kv',outputMode:'keys',where:['kind=yes']}
+  const a=await grep.run(args,io)
+  assert.deepEqual(a.data.keys,['kind','a','b'])
+  assert.equal(a.data.matches,2)
+  assert.deepEqual(a.data.items,[])
+  assert.doesNotMatch(JSON.stringify(a),/hidden|skip"|42|yes/)
+  const cols=Array.from({length:30},(_,n)=>['k'+n,'hidden'])
+  files.set('rows',JSON.stringify(Object.fromEntries(cols)))
+  const b=await grep.run({...args,logFormat:'jsonl',where:[]},io)
+  assert.equal(b.data.keys.length,24)
+  assert.equal(b.data.keysTruncated,true)
+  assert.equal(b.status,'partial')
+  assert.doesNotMatch(JSON.stringify(b),/hidden/)
+  for(const patch of [{logFormat:undefined,where:undefined},{fields:['a']},{outputMode:'content'}]){
+    await assert.rejects(grep.run({...args,...patch},io),{code:'INVALID_ARGUMENT'})
+  }
+})
+
+test('a wide multibyte row always makes progress and gaps never promise a cursor',async()=>{
+  const {files,io}=fixture()
+  files.set('rows',('msg='+'字'.repeat(2037)+'\n').repeat(101))
+  const args={path:'rows',pattern:'.',logFormat:'kv',fields:['msg']}
+  const first=await grep.run(args,io)
+  assert.equal(first.data.items.length,1)
+  assert.equal(first.data.items[0].fields.msg.length,2037)
+  assert.ok(first.continuation)
+  const next=await grep.run({...args,continuation:first.continuation},io)
+  assert.equal(next.data.items[0].line,2)
+  files.set('rows','bad\n'+'msg=ok\n'.repeat(101))
+  const gap=await grep.run(args,io)
+  assert.equal(gap.data.invalidRows,1)
+  assert.equal(gap.data.items.length,100)
+  assert.equal(gap.continuation,undefined)
+  assert.doesNotMatch(gap.data.nextAction,/continuation/)
+})

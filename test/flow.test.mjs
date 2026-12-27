@@ -203,7 +203,7 @@ test('active log example is executable and limited to the available SDK mode',as
   const [snippet]=guide.match(/await tools\.ops_grep\(.+?\)/)
   const args=await run('return '+snippet,{ops_grep:async args=>args})
   assert.deepEqual(args,{path:'app.log',pattern:'.',logFormat:'kv',where:['level=error'],fields:['id']})
-  assert.match(guide,/jsonl.*line.*truncatedInLine.*data.invalidRows/)
+  assert.match(guide,/jsonl.*行号.*line.*复用.*truncatedInLine.*data.invalidRows.*data.nextAction/)
   assert.doesNotMatch(workflow(sections(['ops_grep'],'REPL')),/await tools/)
 })
 

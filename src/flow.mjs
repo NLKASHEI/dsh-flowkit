@@ -128,7 +128,7 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
     const args='{"path":"app.log","pattern":".","logFormat":"kv","where":["level=error"],"fields":["id"]}'
     const call='await tools.ops_grep('+args+')'
     const sample=!ptc?'ops_grep '+args:useInspect(sections)?'inspect('+call+')':call
-    lines.push('日志字段筛选 '+sample+'。JSON 行用 jsonl。查 data.items[].line、fields、truncatedInLine 和 data.invalidRows。')
+    lines.push('日志字段筛选 '+sample+'。JSON 行用 jsonl。物理行号自带于 data.items[].line。复用 fields，查 truncatedInLine、data.invalidRows 和 data.nextAction。')
   }
   if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
   if (has('ops_read_pdf')) lines.push('PDF 用 ops_read_pdf，前 32 页仅文字层。')

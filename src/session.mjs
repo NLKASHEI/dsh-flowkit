@@ -19,7 +19,7 @@ function counters() {
 
 function begin(turn, now, meter, flow) {
   return {turn,meter,step:0,mark:now,paths:flow ? pathHints() : null,
-    searches:0,large:false,problem:false,noted:new Set()}
+    searches:0,logHits:0,large:false,problem:false,noted:new Set()}
 }
 
 function progressHint(state, now) {
@@ -83,7 +83,7 @@ function opening(state, text, caps) {
     state.meter.plans++
   }
   if (logs && !state.noted.has('log')) {
-    const route=caps.logReady?'对键值或 JSONL/NDJSON，先用 await tools.ops_grep({path,pattern:".",logFormat,where,fields}) 一次筛出所需字段，不分段读全文。logFormat 取 kv 或 jsonl。嵌套条件再定向读取。':
+    const route=caps.logReady?'用 ops_grep，已知等值条件写入 where，fields 只选业务键。键名不明先用 outputMode="keys" 省略 fields。':
       caps.logTool?'键值或 JSONL 可随首批检查 await tools.ops_load_sdk({tools:["grep"]})，下步再用。':''
     hints.push(route+'按全部条件关联日志，保留原行号、计数、遗漏和解析失败，勿回传整份日志。')
     state.noted.add('log')
@@ -153,6 +153,11 @@ export function monitor(ctx, config, disabled, stats, budget) {
     const failed = exec.name?.startsWith('ops_') && ['rejected','conflict','error','unknown'].includes(value?.status)
     const badExit = ['pwsh','bash','ops_bash'].includes(exec.name) && value?.kind==='foreground' &&
       (value.timedOut || value.aborted || (Number.isInteger(value.exitCode) && value.exitCode!==0))
+    if (flow && state && exec.name==='ops_grep' && !result?.isError) {
+      const data=value?.data
+      if (data?.logHint==='empty-fields' || data?.logHint==='wide-query') state.logRetry=true
+      else if (value?.status==='completed' && data?.invalidRows===0 && data.items?.[0]?.fields) state.logHits++
+    }
     if (result?.isError) m.errors++
     else if (failed) m.failed++
     else if (badExit) m.exits++
@@ -215,15 +220,19 @@ export function monitor(ctx, config, disabled, stats, budget) {
         state.noted.add(key)
       }
     }
+    if (caps.logReady && !state.muted) {
+      once('log-filter',state.logRetry,'查看 data.nextAction。空字段可用 outputMode="keys" 代替 fields 核对键名，范围过大先加 where，避免分段读全文。')
+      once('log-reuse',!state.logRetry && state.logHits>1,'复用已筛出的字段和行号做关联，仅按缺项、嵌套值或核验需要定点补读。')
+    }
     once('search',!path && state.searches>=5,'刚才搜索密集。能合并的同范围关键词用一次正则，独立只读请求限量并行。')
-    once('large',state.large,'上一步回传过大。包括直接读日志时，在程序内先筛选再去重，保留原行号、计数、遗漏和错误，不打印原始全集。')
+    once('large',state.large && !state.logRetry,'上一步回传过大。包括直接读日志时，在程序内先筛选再去重，保留原行号、计数、遗漏和错误，不打印原始全集。')
     if (state.sameSyntax && !state.noted.has('syntax')) {
       once('syntax',true,'连续出现同类语法错误。先检查两版共有的表达式、引号和保留字，解构字段用别名。缩小到最小片段验证后再继续，勿重放已生效的写入。')
       state.meter.syntax++
     }
     once('check',!path && !state.sameSyntax && state.problem,'发现失败或非零退出。核对原因及已生效的改动，修正后针对性复查，按实际验证的版本与范围汇报。')
-    state.searches=0
-    state.large=state.problem=state.sameSyntax=false
+    state.searches=state.logHits=0
+    state.large=state.problem=state.sameSyntax=state.logRetry=false
     if (hints.length) return snapshot(hints.join('\n'))
   }
   return {meters,prepare,reset(agent){meters.delete(agent);live.delete(agent.session)}}

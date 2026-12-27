@@ -9,7 +9,7 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 | DSH 内核 | 验证范围 |
 | --- | --- |
 | 0.2.2-rc.1 | DSH NEXT 2.0.22-next 桌面端、工具执行、文件读写、持久 Bash |
-| 0.3.0-rc.5、0.4.0-rc.1 | CLI 安装包、PTC 提示词组装、按需加载、权限限制、原生搜索和长文本预览。自动化测试模拟会话、TypeScript 程序和暂存服务，另用 Flash 做日志筛选实测 |
+| 0.3.0-rc.5、0.4.0-rc.1 | CLI 安装包、PTC 提示词组装、按需加载、权限限制、原生搜索和长文本预览。自动化测试模拟会话、TypeScript 程序和暂存服务，3.0.7 另用 Flash 实测了日志筛选，3.0.8 离线回放了这些调用 |
 
 新版通过宿主内部的 `selectBaseRoot` 查询当前会话的工具。若宿主改动注册表，FlowKit 会停止提供无法确认权限的接口。未识别的工具说明保留原文。后续内核可用文末的兼容性测试复核。
 
@@ -19,13 +19,13 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.7](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.7)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.8](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.8)。
 
 ~~~text
-github:NLKASHEI/dsh-flowkit#v3.0.7
+github:NLKASHEI/dsh-flowkit#v3.0.8
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.7`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.7/dsh-flowkit-3.0.7.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.8`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.8/dsh-flowkit-3.0.8.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/flowkit bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -34,10 +34,16 @@ github:NLKASHEI/dsh-flowkit#v3.0.7
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `flowkit-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.7
+dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.8
 ~~~
 
 ## 日常使用
+
+### 3.0.8 日志筛选
+
+- `ops_grep` 新增 `outputMode:'keys'`。不清楚字段时可以先查看键名，已知条件直接用 `where` 筛选。
+- 查询未选中任何实际字段，或未加条件就匹配了大量记录时，首屏给出样本和改法。完整扫描后仍可按原参数续页。
+- 同一步完成多次字段查询后，提醒复用结果，只按需补读原文。纠错和复用提示每轮各至多一次，不拦截调用，不自动重试。
 
 ### 3.0.7 工具选择
 
@@ -67,7 +73,9 @@ dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.7
 - **控制范围**。咨询和执行分开处理。对明确的可行性提问，提示模型先只读核查。对同范围重复搜索、大量回传或其他工具失败，每类每轮最多追加一次针对性指引。提示不替代权限控制，需要强制限制写入时请使用宿主的只读模式。
 - **核实结果**。提示模型按实际覆盖范围区分语法、行为测试与实际运行。输入 `/flowkit` 可分别查看提醒次数、带可见正文的工具步骤、回传字符数和异常。宿主报错、扩展失败、命令异常分别计数。已返回不代表验证成功。
 
-日常挂载 4 个接口，需要时从 16 个扩展接口中加载。保留宿主的工具注册、文件版本检查、后台作业和审批策略。按 OPS 0.5.7 公开的接口约定独立实现，无需安装 OPS。
+日常挂载 4 个接口，需要时从 16 个扩展接口中加载。保留宿主的工具注册、文件版本检查、后台作业和审批策略。
+
+`ops_*` 名称和常用参数沿用 [T-Auto 与贡献者的 DSH OPS](https://github.com/T-Auto/dsh-ops) 0.5.7 版接口约定，便于迁移已有脚本。FlowKit 是独立项目，自行实现工具，无需安装 OPS。随包附上 [OPS 0.5.7 的 MIT 许可](vendor/dsh-ops-LICENSE)。
 
 ## 20 个接口
 
@@ -114,7 +122,7 @@ await tools.ops_bash({description:'初始化项目环境',persistent:true,comman
 return await tools.ops_bash({description:'核验之前的环境',persistent:true,command:'printf "%s" "$DEMO"'})
 ~~~
 
-处理日志时，先用 `return await tools.ops_load_sdk({tools:['grep']})` 选择接口。下一步只读取相关字段，例如
+若当前步骤已提供 `ops_grep`，可直接查询。否则先用 `return await tools.ops_load_sdk({tools:['grep']})` 选择接口，再在下一步调用。
 
 ~~~ts
 return await tools.ops_grep({
@@ -123,7 +131,11 @@ return await tools.ops_grep({
 })
 ~~~
 
-`pattern` 先匹配原行，`where` 按顶层标量的字符串值精确匹配，所有条件须同时满足。选填最多 16 条条件。`fields` 必填 1–24 个顶层键。键值模式 `logFormat:'kv'` 按空白拆分 `key=value`，不识别带空格的引号值。结果见 `data.items[].line` 和 `fields`。超长项仅显示所选字段的文本预览，带 `truncatedInLine`。匹配正则后无法解析的行计入 `data.invalidRows`，此时 `scanComplete` 为 false。日志模式按物理行扫描，不与跨行、上下文或声明检索混用。
+`pattern` 先匹配原行，`where` 按顶层标量的字符串值精确匹配，所有条件须同时满足。选填最多 16 条条件。常规日志查询用 `fields` 选择 1–24 个顶层键。物理行号自动返回，`fields:['line']` 只会选择日志里名为 `line` 的业务字段。键值模式 `logFormat:'kv'` 按空白拆分 `key=value`，不识别带空格的引号值。结果见 `data.items[].line` 和 `fields`。超长项仅显示所选字段的文本预览，带 `truncatedInLine`。匹配正则后无法解析的行计入 `data.invalidRows`，此时 `scanComplete` 为 false。日志模式按物理行扫描，不与跨行、上下文或声明检索混用。
+
+**查看键名**时保留 `path`、`pattern`、`logFormat` 和需要的 `where`，用 `outputMode:'keys'` 替换 `fields`。`data.keys` 列出命中记录中最多 24 个不同顶层键，不返回值。键名超出数量或长度限制时结果为 `partial`，`keysTruncated` 为真。
+
+**核对结果**时查看 `data.nextAction`。只有已扫描的全部命中记录都缺少所选键，才会给出 `empty-fields`。完整扫描后，空字段首屏至多 3 行，无 `where` 且命中超过 100 条的内容首屏至多 12 行（`wide-query`）。更小的 `limit` 仍然生效。需要其余记录时沿用原参数和 `continuation`，修改条件时重新查询。扫描不完整时不会生成游标，须先核对解析失败及遗漏。
 
 ### 边界与失败处理
 
@@ -140,13 +152,13 @@ return await tools.ops_grep({
 
 以下是 DSH NEXT 2.0.22-next 原版 `app.asar` 的离线 PTC 样本。TypeScript 6.0.3 双向检查了工具名、参数和返回类型。
 
-| 工具组合 | 原始 SDK 字符数 | 3.0.7 字符数 |
+| 工具组合 | 原始 SDK 字符数 | 3.0.8 字符数 |
 | --- | ---: | ---: |
 | 31 个原生工具 | 50,729 | 23,388 |
 | 加 4 个常驻接口 | 53,064 | 25,577 |
 | 再加载 5 个扩展 | 56,099 | 27,687 |
 
-同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.7 减少约 22.7%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
+同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.8 减少约 22.7%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
 
 `scripts/verify-host.mjs` 复测上述三组声明。`scripts/verify-runtime.mjs` 检查审批通知、任务范围、步骤提醒、开关及子代理隔离。通过桌面 Electron 的 Node 模式运行 `test/client.test.mjs` 并将 DSH_TEST_APP 指向应用归档，可验证会话事件、客户端模块与 React 渲染，界面插槽使用模拟环境。
 

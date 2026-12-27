@@ -229,3 +229,32 @@ test('consecutive PTC syntax failures get one targeted hint without echoing logs
   assert.deepEqual(run([error,null,error,'SyntaxError: unrelated','other\n'+error]),[])
   assert.deepEqual(run([error,error],false),[])
 })
+
+test('log guidance responds to failed selection and successful batches once without quoting data',()=>{
+  const h=harness({},{logReady:true})
+  const open=h.step(1,0,'关联日志 secret.log').content[0].text
+  assert.match(open,/ops_grep.*where/)
+  assert.doesNotMatch(open,/secret.log/)
+  const hit={status:'completed', data:{items:[{path:'PRIVATE',line:1,fields:{id:'SECRET'}}],invalidRows:0}}
+  const wide={status:'partial',data:{logHint:'wide-query',nextAction:'PRIVATE'}}
+  const empty={...hit,data:{...hit.data,logHint:'empty-fields'}}
+  for (const [i,values,expected] of [
+    [1,[empty,wide],/keys.*where/], [2,[empty],null], [3,[hit],null],
+    [4,[hit,hit],/复用.*行号.*补读/], [5,[hit,hit],null]
+  ]) {
+    h.call(i,i)
+    for (const value of values) h.result('ops_grep',value)
+    const msg=h.step(i+1,i)
+    if (expected) {
+      assert.match(msg.content[0].text,expected)
+      assert.doesNotMatch(JSON.stringify(msg),/PRIVATE|SECRET/)
+    } else assert.equal(msg,undefined)
+  }
+  for(const [config,caps,input] of [[{flow:false},{logReady:true},'go'],[{}, {},'go'],[{},{logReady:true},'静默运行']]){
+    const other=harness(config,caps)
+    other.step(1,0,input)
+    other.call(1,1)
+    other.result('ops_grep',wide)
+    assert.equal(other.step(2,2),undefined)
+  }
+})
