@@ -1,7 +1,7 @@
 // DSH delivers ./client as a classic script. The host owns React, the session
 // selector hooks and slot cleanup. This face never accesses raw session events.
 window.__ModuleLoader__.load({
-  id: 'dsh-prompt-lean',
+  id: 'dsh-flowkit',
   factory(require) {
     const { createElement: h } = require('react')
     const labels = {
@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-          name: 'conversation.input.dock', id: 'dsh-prompt-lean', order: 10
+          name: 'conversation.input.dock', id: 'dsh-flowkit', order: 10
         }, ProgressDock))
       }
     }

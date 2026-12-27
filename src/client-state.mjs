@@ -24,7 +24,7 @@ const category = name => {
 
 export function reduceProgress(state, { type, data }) {
   if (state === null || !data) return state
-  if (type === 'command/run' && data.name === 'lean') {
+  if (type === 'command/run' && (data.name === 'flowkit' || data.name === 'lean')) {
     const input = typeof data.args === 'string' ? data.args.trim() : ''
     if (input === 'on' || input === 'off')
       return { ...state, toggle: { id: data.commandId, enabled: input === 'on' } }
@@ -90,7 +90,7 @@ export function mountProgress(ctx, config = {}) {
         wire: { viewSchema, view: progressView, summary: false }
       })
     } catch (error) {
-      child.logger?.warn?.('Prompt Lean progress unavailable: ' + error.message)
+      child.logger?.warn?.('DSH FlowKit progress unavailable: ' + error.message)
     }
   })
 }

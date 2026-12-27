@@ -49,15 +49,18 @@ test('direct tools, aborted steps, cancellation and new turns do not leak pendin
   }
 })
 
-test('only successful /lean commands toggle the indicator and config can opt out entirely', () => {
-  const toggle = (args, kind = 'success') => [
-    { type: 'command/run', data: { commandId: '1', name: 'lean', args } },
-    { type: 'command/done', data: { commandId: '1', kind } }
+test('only successful /flowkit and /lean commands toggle the same indicator, including replay', () => {
+  const toggle = (name, args, kind = 'success') => [
+    { type: 'command/run', data: { commandId: name, name, args } },
+    { type: 'command/done', data: { commandId: name, kind } }
   ]
-  assert.equal(view(root(), ...toggle('off')), null)
-  assert.equal(view(...toggle(' off '), start, root()), null)
-  assert.equal(view(...toggle('off', 'error'), root()).kind, 'batch')
-  assert.equal(view(...toggle('off'), ...toggle('on'), root()).kind, 'batch')
+  for (const name of ['lean', 'flowkit']) {
+    assert.equal(view(root(), ...toggle(name, 'off')), null)
+    assert.equal(view(...toggle(name, ' off '), start, root()), null)
+    assert.equal(view(...toggle(name, 'off', 'error'), root()).kind, 'batch')
+  }
+  assert.equal(view(...toggle('lean', 'off'), ...toggle('flowkit', 'on'), root()).kind, 'batch')
+  assert.equal(view(...toggle('other', 'off'), root()).kind, 'batch')
   const ctx = { inject: () => assert.fail('projection unexpectedly requested') }
   mountProgress(ctx, { progress: false })
   mountProgress(ctx, { enabled: false })
@@ -67,14 +70,14 @@ test('native input dock only renders counters for an active primary session', ()
   let module, Dock
   runInNewContext(readFileSync(new URL('../src/client.js', import.meta.url), 'utf8'),
     { window: { __ModuleLoader__: { load: entry => { module = entry } } } })
-  assert.equal(module.id, 'dsh-prompt-lean')
+  assert.equal(module.id, 'dsh-flowkit')
   const plugin = module.factory(name => {
     assert.equal(name, 'react')
     return { createElement: (tag, props, ...children) => ({ tag, props, children }) }
   })
   plugin.apply({ slots: {
     inject: (name, register) => { assert.equal(name, 'conversation.input.dock'); register() },
-    register: (options, Component) => { assert.equal(options.id, 'dsh-prompt-lean'); Dock = Component }
+    register: (options, Component) => { assert.equal(options.id, 'dsh-flowkit'); Dock = Component }
   } })
   const data = view(root(), child('one'), child('two'), settled('one', true))
   const render = (state = {}, snapshot = data) => Dock({

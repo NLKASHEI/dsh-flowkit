@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH FlowKit",
+    "description": "Shortens tool instructions and loads tools on demand in TypeScript PTC sessions. Includes persistent Bash, live progress, and verification reminders."
+  }
+}

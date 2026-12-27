@@ -20,6 +20,29 @@ function plugin(config) {
     return key==='agent/pre-step' ? fn({}, async()=>original) : fn(original,ctx, async()=>original)
   }
 }
+test('/flowkit and /lean accept the same arguments and share session state', async () => {
+  const commands = new Map(), agent = { session: {} }
+  const ctx = {
+    on() {},
+    inject([service], setup) {
+      if (service === 'commands') setup({ commands: { register: c => commands.set(c.name, c) } })
+    }
+  }
+  apply(ctx)
+  const run = (name, rawInput) => commands.get(name).handler({ agent, rawInput })
+  for (const input of ['', 'status', 'examples', 'bash', 'reset', 'off', 'on', 'unknown']) {
+    const result = await run('flowkit', input)
+    assert.equal(result.kind, input === 'unknown' ? 'error' : 'success')
+    assert.deepEqual(await run('lean', input), result)
+  }
+  await run('lean', ' off ')
+  assert.match((await run('flowkit')).text, /已关闭/)
+  await run('flowkit', 'on')
+  assert.match((await run('lean')).text, /DSH FlowKit 已加载/)
+  commands.clear()
+  apply(ctx, { command: false })
+  assert.equal(commands.size, 0)
+})
 test('only generated approval notices change and original messages stay intact',async()=>{
   const original=structuredClone(notice)
   const user={...notice,source:{kind:'user'}}

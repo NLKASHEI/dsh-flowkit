@@ -1,6 +1,6 @@
 - insert:
-    - id: dsh-prompt-lean
-      name: dsh-prompt-lean
+    - id: dsh-flowkit
+      name: dsh-flowkit
       config:
         compact: true
         approval: true

@@ -125,7 +125,7 @@ export function registerTools(ctx,host,disabled,config={}) {
     if(key==='bash') definition.presentCall=args=>({card:'terminal',title:args?.description??'Bash'})
     ctx.tools.register(definition,{when:({agent})=>visible(key,agent)})
   }
-  ctx.logger?.info?.('Prompt Lean tools ready. 4 base + '+names.length+' deferred. Bash '+(bashPath?'available':'missing'))
+  ctx.logger?.info?.('DSH FlowKit tools ready. 4 base + '+names.length+' deferred. Bash '+(bashPath?'available':'missing'))
   return {
     async reset(agent,all=false) {
       if(all) states.delete(agent)
@@ -150,7 +150,7 @@ export function mountTools(ctx,disabled,config) {
       const host=await loadHost(root)
       Object.assign(api,registerTools(child,host,disabled,config))
     } catch(err) {
-      ctx.logger?.warn?.('Prompt Lean tools unavailable: '+err.message)
+      ctx.logger?.warn?.('DSH FlowKit tools unavailable: '+err.message)
     }
   })
   return api

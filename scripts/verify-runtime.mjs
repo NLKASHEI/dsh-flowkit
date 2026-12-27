@@ -21,13 +21,13 @@ const ids = ['dsh-system-prompt', 'dsh-session-projection', 'dsh-user-approval',
 const rows = ids.map(id => ({id, name:load(id)}))
 if (process.env.DSH_TEST_PATCH) {
   const patches = loadOptionalPatches('lean-local',process.env.DSH_TEST_PATCH)
-  const mine = patches.filter(p=>p.insert?.some(v=>v.id==='dsh-prompt-lean'))
+  const mine = patches.filter(p=>p.insert?.some(v=>v.id==='dsh-flowkit'))
   const selected = composeEntries([mine])
   assert.equal(selected.length,1)
   assert.ok(selected[0].name.startsWith('file:'))
   rows.push(selected[0])
 } else {
-  rows.push({ id: 'dsh-prompt-lean', name: pluginUrl, config: {compact:true,approval:true,progress:true} })
+  rows.push({ id: 'dsh-flowkit', name: pluginUrl, config: {compact:true,approval:true,progress:true} })
 }
 const work = mkdtempSync(join(tmpdir(), 'dsh-lean-test-'))
 const config = join(work,'cordis.yml')
@@ -68,7 +68,8 @@ try {
   const child=await sys.assemble({agent:{session:{...session,header:{delegationDepth:1}}}})
   assert.ok(!child.sections.some(s=>s.name==='prompt-lean:progress'))
   const cmd=ctx.get('commands').find(agent,'lean')
-  assert.ok(cmd, 'lean command not registered')
+  const primary=ctx.get('commands').find(agent,'flowkit')
+  assert.ok(cmd && primary, 'Expected both /flowkit and /lean')
   const enter=step=>ctx.waterfall('agent/pre-step',{agent,turn:2,step},
     async()=>({kind:'enter',messages:step===1 ? [{role:'user',source:{kind:'user'},
       content:[{type:'text',text:'如果我想调整图表，可以吗？'}]}] : []}))
@@ -78,7 +79,7 @@ try {
   }
   emit({type:'turn/start',data:{turn:2}})
   const initial=await enter(1)
-  assert.equal(initial.messages.at(-1).source.kind,'dsh-prompt-lean')
+  assert.equal(initial.messages.at(-1).source.kind,'dsh-flowkit')
   for(let i=1;i<=4;i++){
     emit({type:'assistant/message',time:Date.now(),
       data:{turn:2,step:i,message:{content:[{type:'text',text:'进度'},{type:'tool-call'}]}}})
@@ -92,7 +93,7 @@ try {
   assert.ok(status.text.includes(String(lean.length)))
   cmd.handler({agent,rawInput:'off'})
   assert.equal((await sys.assemble({agent})).sections.find(s=>s.name==='tools:sdk').text,sdk)
-  cmd.handler({agent,rawInput:'on'})
+  primary.handler({agent,rawInput:'on'})
   assert.equal((await sys.assemble({agent})).sections.find(s=>s.name==='tools:sdk').text,lean)
   console.log(JSON.stringify({command:true,runtime:process.versions.node,approval:log.filter(e=>e.type==='approval/policy').map(e=>e.data.policy),notices:msgs.length,
     sdkBefore:sdk.length,sdkAfter:lean.length,progress:true,stepReminder:true,childSkipped:true}))

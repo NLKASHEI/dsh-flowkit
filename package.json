@@ -1,16 +1,16 @@
 {
-  "name": "dsh-prompt-lean",
-  "version": "3.0.4",
-  "description": "DSH 工作流与工具提示词优化。实时进度、按需工具、会话 Bash 和验证提醒。",
+  "name": "dsh-flowkit",
+  "version": "3.0.5",
+  "description": "DSH FlowKit 为 DeepSeek Harness 的 TypeScript PTC 会话精简工具提示词，按需加载工具，提供持久 Bash、实时进度与结果验证提醒。",
   "author": "NLKASHEI",
   "license": "MIT",
-  "homepage": "https://github.com/NLKASHEI/dsh-prompt-lean#readme",
+  "homepage": "https://github.com/NLKASHEI/dsh-flowkit#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NLKASHEI/dsh-prompt-lean.git"
+    "url": "git+https://github.com/NLKASHEI/dsh-flowkit.git"
   },
   "bugs": {
-    "url": "https://github.com/NLKASHEI/dsh-prompt-lean/issues"
+    "url": "https://github.com/NLKASHEI/dsh-flowkit/issues"
   },
   "keywords": [
     "deepseek-harness",
@@ -19,6 +19,8 @@
     "cordis",
     "ptc",
     "prompt-optimization",
+    "agent-workflow",
+    "flowkit",
     "bash"
   ],
   "type": "module",
@@ -48,6 +50,7 @@
   },
   "files": [
     "src",
+    "locale",
     "vendor",
     "scripts/setup.mjs",
     "cordis.patch.yml",

@@ -357,7 +357,7 @@ async function parsePdf(args, buf) {
   } finally { await task.destroy() }
 }
 
-if (parentPort && workerData?.task === 'dsh-prompt-lean/pdf') {
+if (parentPort && workerData?.task === 'dsh-flowkit/pdf') {
   try {
     parentPort.postMessage(await parsePdf(workerData.args, Buffer.from(workerData.buffer)))
   } catch (e) {
@@ -369,7 +369,7 @@ async function readPdf(args, buf, io) {
   if (buf.subarray(0, 1024).indexOf('%PDF-') < 0) fail('INVALID_PDF', 'No PDF header was found.')
   const buffer = Uint8Array.from(buf).buffer
   const worker = new Worker(new URL(import.meta.url), {
-    workerData: { task: 'dsh-prompt-lean/pdf', buffer, args: { limit: args.limit, offset: args.offset } },
+    workerData: { task: 'dsh-flowkit/pdf', buffer, args: { limit: args.limit, offset: args.offset } },
     transferList: [buffer], env: {}, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 192, stackSizeMb: 4 },
   })
   let timer, cancel

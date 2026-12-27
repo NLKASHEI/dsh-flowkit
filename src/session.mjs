@@ -7,7 +7,7 @@ export const scopeText = '先分清咨询与执行。仅询问可行性、原因
 // Model context follows the host's source-attributed snapshot format. No
 // synthetic assistant reply, changes to typed messages, timers or extra runs.
 function snapshot(text) {
-  const kind = 'dsh-prompt-lean'
+  const kind = 'dsh-flowkit'
   return {id:randomUUID(),role:'user',source:{kind,form:'snapshot',sections:[{name:kind,text}]},
     content:[{type:'text',text}]}
 }

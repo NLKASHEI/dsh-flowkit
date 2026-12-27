@@ -25,7 +25,7 @@ test('29 silent tool steps get three elapsed-time reminders, not 29, and no fina
     h.call(i,i*5000)
     const item=h.step(i+1,i*5000)
     if(item) {
-      assert.equal(item.source.kind,'dsh-prompt-lean')
+      assert.equal(item.source.kind,'dsh-flowkit')
       assert.match(item.content[0].text,/正文/)
       at.push(i+1)
     }

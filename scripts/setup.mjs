@@ -15,14 +15,19 @@ if (args.some(v=>!flags.has(v) && v!==dirArg) || args.filter(v=>['--install','--
 const profile = realpathSync(dirArg ? dirArg.slice(10) : join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'profiles', 'desktop'))
 if (!existsSync(join(profile, 'cordis.yml'))) throw Error('Missing cordis.yml in ' + profile)
 const patch = join(profile,'cordis.patch.yml')
-const store = join(profile, 'local-plugins', 'dsh-prompt-lean')
+const pkg = 'dsh-flowkit', legacy = 'dsh-prompt-lean'
+const names = [pkg, legacy]
+const store = join(profile, 'local-plugins', pkg)
 const read = file => existsSync(file) ? readFileSync(file,'utf8') : ''
 const prev = read(patch)
-const managedByDSH = Boolean(JSON.parse(read(join(profile,'package.json'))||'{}')?.dsh?.profile?.bundles?.includes('dsh-prompt-lean'))
-if (args.includes('--install') && managedByDSH) throw Error('Already enabled through the DSH plugin manager. Use its Update action.')
+const manifest = JSON.parse(read(join(profile,'package.json')) || '{}')
+const managedByDSH = names.some(n=>manifest.dsh?.profile?.bundles?.includes(n) || manifest.dependencies?.[n])
+if (args.includes('--install') && managedByDSH) throw Error('Already installed through the DSH plugin manager. Remove the old bundle there before manual setup.')
 const hash = data => createHash('sha256').update(data).digest('hex')
-const start = '# BEGIN dsh-prompt-lean managed entry'
-const end = '# END dsh-prompt-lean managed entry'
+const startFor = name => '# BEGIN '+name+' managed entry'
+const endFor = name => '# END '+name+' managed entry'
+const previous = prev.includes(startFor(legacy)) || prev.includes(endFor(legacy)) ? legacy : pkg
+const start = startFor(previous), end = endFor(previous)
 const nl = prev.includes('\r\n') ? '\r\n' : '\n'
 const beginAt = prev.indexOf(start)
 const endAt = prev.indexOf(end)
@@ -33,16 +38,16 @@ const list = dir=>readdirSync(join(root,dir),{withFileTypes:true}).flatMap(entry
   if(!entry.isFile() || (dir==='src' && !path.endsWith('.mjs') && path!=='src/client.js')) throw Error('Unexpected local file '+path)
   return [path]
 })
-const relative = ['package.json',...list('src').sort(),...list('vendor').sort()]
+const relative = ['package.json',...list('locale').sort(),...list('src').sort(),...list('vendor').sort()]
 const files = relative.map(rel=>[rel,readFileSync(join(root,rel))])
 const id = hash(Buffer.concat(files.map(([,v])=>v))).slice(0,16)
 const install = join(store,id)
 const url = pathToFileURL(join(install,'src/index.mjs')).href
 const exact = files.every(([k,v])=>existsSync(join(install,k)) && readFileSync(join(install,k)).equals(v))
 const option = key => !args.includes('--no-'+key)
-const entry = [start, '- insert:', '    - id: dsh-prompt-lean', '      name: '+JSON.stringify(url),
-  '      config:', ...options.map(key=>'        '+key+': '+option(key)),end].join(nl)
-const view = { profile, managedByDSH, entryPresent:prev.includes('dsh-prompt-lean'), managed, currentSource:exact && prev.includes(url), id }
+const entry = [startFor(pkg), '- insert:', '    - id: '+pkg, '      name: '+JSON.stringify(url),
+  '      config:', ...options.map(key=>'        '+key+': '+option(key)),endFor(pkg)].join(nl)
+const view = { profile, managedByDSH, entryPresent:names.some(n=>prev.includes(n)), managed, currentSource:exact && prev.includes(url), id }
 if (!args.includes('--install') && !args.includes('--remove')) {
   if (view.currentSource) {
     try {
@@ -61,14 +66,14 @@ let before = prev, after = ''
 if (managed) {
   const block=prev.slice(beginAt,endAt+end.length)
   const lines=block.split(/\r?\n/)
-  if (lines.length<9 || lines.length>6+options.length || lines[1]!=='- insert:' || lines[2]!=='    - id: dsh-prompt-lean' ||
-      !/^      name: "file:.*\/dsh-prompt-lean\/[0-9a-f]+\/src\/index\.mjs"$/.test(lines[3]) ||
+  if (lines.length<9 || lines.length>6+options.length || lines[1]!=='- insert:' || lines[2]!=='    - id: '+previous ||
+      !new RegExp('^      name: "file:.*/'+previous+'/[0-9a-f]+/src/index\\.mjs"$').test(lines[3]) ||
       lines[4]!=='      config:' || !options.slice(0,lines.length-6).every((k,i)=>['true','false'].some(b=>lines[i+5]==='        '+k+': '+b)))
     throw Error('Managed block has been edited. Refusing to replace it.')
   before=prev.slice(0,beginAt)
   after=prev.slice(endAt+end.length).replace(/^\r?\n/,'')
 }
-if ((before+after).includes('dsh-prompt-lean')) throw Error('Another registration exists. No changes made.')
+if (names.some(n=>(before+after).includes(n))) throw Error('Another registration exists. No changes made.')
 if (args.includes('--remove') && !managed) {console.log('Already inactive');process.exit(0)}
 // Support an empty root and the normal block-sequence format. Reject other YAML shapes.
 const data = before.replace(/^\uFEFF/,'').split(/\r?\n/).filter(line=>line.trim() && !line.trimStart().startsWith('#'))
@@ -97,12 +102,13 @@ if (args.includes('--install')) {
 if (args.includes('--remove')) {
   // Restore the exact byte form when no unrelated settings changed.
   for(const guess of [next,next.replace(/\r?\n$/,''),'[]'+nl,'[]']) {
-    if ((guess.startsWith('[]') && next.trim()) || read(join(store,'backups',hash(guess)+'.yml'))!==guess) continue
-    if (existsSync(join(store,'backups',hash(guess)+'.yml'))) {next=guess;break}
+    if (guess.startsWith('[]') && next.trim()) continue
+    const saved = join(profile,'local-plugins',previous,'backups',hash(guess)+'.yml')
+    if (existsSync(saved) && read(saved)===guess) {next=guess;break}
   }
   if (!next.trim()) next='[]'+nl
 }
-const tmp=patch+'.lean-'+process.pid+'.tmp'
+const tmp=patch+'.flowkit-'+process.pid+'.tmp'
 writeFileSync(tmp,next,{flag:'wx',mode:existsSync(patch)?statSync(patch).mode & 0o777:0o600})
 try {
   if (prev!==read(patch)) throw Error('Profile changed concurrently. Retry.')

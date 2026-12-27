@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH FlowKit",
+    "description": "为 TypeScript PTC 会话精简工具提示词，按需加载工具，提供持久 Bash、实时进度与结果验证提醒。"
+  }
+}

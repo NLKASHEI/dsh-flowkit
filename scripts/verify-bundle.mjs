@@ -13,7 +13,7 @@ assert(app && path && isAbsolute(app) && isAbsolute(path) && basename(app) === '
   'Usage: verify-bundle.mjs <absolute app.asar> <absolute temporary profile directory>')
 const dir = realpathSync(path)
 const home = dirname(dirname(dir))
-const pkg = 'dsh-prompt-lean'
+const pkg = 'dsh-flowkit'
 const manifest = folder => JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
 const inside = (parent, child) => {
   const part = relative(parent, child)
@@ -55,7 +55,7 @@ assert(resolution.localPackageNames.includes(pkg), 'Missing direct profile depen
 
 const services = ['dsh-system-prompt', 'dsh-session-projection', 'dsh-user-approval', 'dsh-commands', 'dsh-tools']
 const insert = services.map(id => ({ id, name: load(id) }))
-const work = mkdtempSync(join(dir, '.dsh-lean-boot-'))
+const work = mkdtempSync(join(dir, '.dsh-flowkit-boot-'))
 let ctx
 try {
   const config = join(work, 'cordis.yml')
@@ -67,8 +67,10 @@ try {
   const mapped = ctx.get('pluginPackages').packageOf(pkg, pathToFileURL(config).href)
   assert(mapped && realpathSync(mapped.dir) === installed, 'Unexpected package resolution')
   const agent = { session: { header: { isSeeded: false, delegationDepth: 0 } } }
-  const command = ctx.get('commands').find(agent, 'lean')
-  assert(command, '/lean was not registered')
+  const commands = ctx.get('commands')
+  const command = commands.find(agent, 'flowkit')
+  const legacy = commands.find(agent, 'lean')
+  assert(command && legacy, 'Expected both /flowkit and /lean')
   // Cordis can finish the loader before the async tool injection imports its host.
   for (let i = 0; i < 100 && !ctx.get('tools').get('ops_status'); i++) await delay(20)
   const tools = ctx.get('tools').definitions().map(t => t.name).filter(n => n.startsWith('ops_')).sort()
@@ -77,8 +79,9 @@ try {
   }
   const status = await command.handler({ agent, rawInput: 'bash' })
   assert.equal(status.kind, 'success')
+  assert.deepEqual(await legacy.handler({ agent, rawInput: 'bash' }), status)
   console.log(JSON.stringify({ bundle: pkg, version: mapped.version, host: manifest(app).version,
-    scope: 'profile', command: '/lean', tools: tools.length }))
+    scope: 'profile', commands: ['/flowkit', '/lean'], tools: tools.length }))
 } finally {
   try { if (ctx) await ctx.fiber.dispose() }
   finally { rmSync(work, { recursive: true, force: true }) }
