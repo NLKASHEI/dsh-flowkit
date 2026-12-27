@@ -11,6 +11,7 @@ export const name = manifest.name
 export const inject = ['systemPrompt']
 
 const sectionName = 'prompt-lean:progress'
+const cadenceText = '同类进展约 45 秒合并汇报一次，遵从用户的静默、频率和格式要求。'
 const policyLabel = {
   'ask the user for approval': 'ask',
   'never ask the user for approval': 'never',
@@ -80,7 +81,7 @@ function registerCommands(ctx, stats, disabled, tracker, api, budget) {
         const m=tracker.meters.get(agent), b=budget(agent)
         const usage=m ?
           '\n本会话已完成 run_code '+m.runs+' 次，子调用 '+m.nested+' 次（其中读文件 '+m.reads+' 次），单次最多 '+m.peak+' 个子调用。其他直接调用 '+m.direct+' 次，错误结果共 '+m.errors+' 个。'+
-          '扩展失败 '+m.failed+' 次，命令异常 '+m.exits+' 次。'+
+          '专属工具调用 '+m.ops+' 次（不含加载和状态查询），扩展失败 '+m.failed+' 次，命令异常 '+m.exits+' 次。'+
           '\n顶层工具回传 '+m.chars+' 字符。进度提醒 '+m.reminders+' 次，带可见正文的工具步骤 '+m.reports+' 次。'+
           '\n合并汇报提醒 '+m.pace+' 次，路径纠错提醒 '+m.paths+' 次，重复读取提醒 '+m.repeats+' 次。'+
           '建清单提醒 '+m.plans+' 次，清单核对 '+m.todoChecks+' 次，日志筛选提示 '+m.logs+' 次，重复语法错误提醒 '+m.syntax+' 次。'+
@@ -143,12 +144,16 @@ export function apply(ctx, config = {}) {
         }
         const progress=config.progress!==false
         if (root && (progress || (flow && sdkBefore))) {
-          const text=[flow && scopeText,progress && progressText].filter(Boolean).join('\n')
+          // The host may already cover the opening and natural checkpoints.
+          // Leave that section intact and keep timed reminders active.
+          const native=sections.some(s=>s.name==='behavior:progress-updates' && typeof s.text==='string' && s.text.trim())
+          const text=[flow && scopeText,progress && (native?cadenceText:progressText)].filter(Boolean).join('\n')
           sections.push({name:progress?sectionName:'prompt-lean:scope',order:order+2,text,interpolate:false})
           changed=true
         }
         if (agent && typeof agent==='object') stats.set(agent,{root,before:count(original.sections),after:count(sections),
-          sdkBefore,sdkAfter,todo:names.has('todo_write'),logTool:!names.has('ops_grep') && names.has('ops_load_sdk') && names.has('grep') && names.has('read'),
+          sdkBefore,sdkAfter,todo:names.has('todo_write'),logReady:names.has('ops_grep'),
+          logTool:names.has('ops_load_sdk') && names.has('grep') && names.has('read'),
           examples:flow && sdkBefore?availableExamples(sections,tools,names):[]})
         return changed ? {...original,sections} : original
       } catch {

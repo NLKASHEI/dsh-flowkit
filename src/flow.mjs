@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { sdkBlocks } from './compact.mjs'
 
-// Exact fingerprints of the public stock prompt fragments in 0.2.2-rc.1.
+// Exact fingerprints of the public stock prompt fragments in DSH 0.2–0.4.
 // Preserve unknown versions and workspace/plugin overrides byte-for-byte.
 const fingerprint = s => createHash('sha256').update(s).digest('hex').slice(0,20)
 const stock = new Map([
-  ['tool:read', ['4a23d2ec84aa82b31302', '文本用 read，勿用 shell。大文件按 offset（首行为 1）和 limit 分段，结果看 lines、totalLines。']],
+  ['tool:read', ['4a23d2ec84aa82b31302 ee251f881398ada4f2c2', '单文件文本用 read，勿用 shell。按 offset（首行 1）和 limit 分段，查 lines、totalLines。']],
   ['tool:glob', ['2a21a1ccfe63a8b07aee', '按路径找文件用 glob，勿用 shell find。']],
   ['tool:grep', ['5cf488ba882d269452d0', '内容用 grep，勿用 shell grep/rg。限定 path 和单个 include，按 path、lineNumber 定位后用 read 取上下文。']],
   ['tool:write', ['71257a6974fec3e32e81', '覆盖已有文件前先读。局部修改优先 edit，整文件写入才用 write。']],
@@ -16,14 +16,16 @@ const stock = new Map([
 const lead = 'Program-only SDK bindings:'
 const inspectBinding = 'declare function inspect(...values: unknown[]): void;'
 const useInspect = sections => sections.find(s=>s.name==='tools:sdk')?.text?.includes(inspectBinding)
-const ptcHelp = [
-  'run_code 必填 description（用用户语言写简短操作标题）和 code（异步 TypeScript 函数体，只用可擦除类型，不用 enum 或 namespace）。',
+const ptcHelp = 'run_code 必填 description（用用户语言写简短操作标题）和 code'
+const programHelp = [
   '程序内 await tools.name(args)，特殊名称用 tools["my-tool"]。参数须无损 JSON，结果按声明读取。只有另行暴露的工具能直接调用。',
   '独立只读项小批并行，写入按提交顺序独占执行，依赖项逐步 await。调用异常捕获 ToolCallError，保留 toolName、message。',
 ].join('\n') + '\n'
+const inspectHelp = '用 inspect(...values) 展示值和图片，其余中间结果不可见。直接 inspect(await tools.read(...)) 显示带行号的文本。'
 const display = new Map([
   ['62c96319990cc655d688', '仅 return、console.log 及成功附带的图片进入对话。'],
-  ['ae47a7ba3e961e2e0c8a', '用 inspect(...values) 展示值和图片，其余中间结果不可见。直接 inspect(await tools.read(...)) 显示带行号的文本。'],
+  ['ae47a7ba3e961e2e0c8a', inspectHelp],
+  ['262d11c0647cda46a61f', inspectHelp],
 ])
 
 // These are examples for the normal PTC runtime. Do not inject them on every
@@ -77,10 +79,11 @@ const imageSample = inspect => 'const {paths}=await tools.glob({pattern:"**/*.pn
 export const imageRecipe = imageSample(false)
 export const jobsRecipe = 'const jobs=await tools.job_list({});return jobs.map(({id,status,label})=>({id,status,label}))'
 
-function functionBody(sections) {
+function supportsPrograms(sections) {
   const text=sections.find(s=>s.name==='tools:sdk')?.text
   return typeof text==='string' && (text.includes('interface ToolArgsMap {') || text.includes('Available `run_code` tool `')) &&
-    (text.includes('the body of an async TypeScript function') || text.startsWith(ptcHelp))
+    (text.includes('the body of an async TypeScript function') || text.startsWith(ptcHelp) ||
+      (text.includes(inspectBinding) && text.includes('await tools.name(args)')))
 }
 
 export function capabilities(sections, tools) {
@@ -98,39 +101,39 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
   const lines=[]
   const has=(...keys)=>keys.every(k=>names.has(k))
   const any=(...keys)=>keys.some(k=>names.has(k))
-  const ptc=functionBody(sections)
+  const ptc=supportsPrograms(sections)
   if (process.platform==='win32' && has('pwsh')) lines.push('Windows 命令首选原生 pwsh（PowerShell）。')
   if (has('ops_bash')) {
     const git=Number(process.env.GIT_CONFIG_COUNT)>0?'Git 临时配置缺键时也可选它。':''
     lines.push('ops_bash 仅用 Bash 语法，跨步保留目录或变量才设 persistent:true。'+git)
   }
   if (ptc && any('read','edit','write','pwsh','bash','ops_bash'))
-    lines.push('相关操作合入同一 run_code，核实成功再执行依赖项。')
+    lines.push('合并到同一 run_code，核实成功再执行依赖项。')
   if (has('grep','read')) {
-    lines.push('核对根目录，workdir 不影响 read。复用路径和已读内容。grep 合并多关键词，按文件行号去重，合读邻段。')
+    lines.push('workdir 不影响 read。grep 合并多关键词，按路径和行号去重，复用已读内容。')
     if (ptc) lines.push('独立只读用 Promise.allSettled，每批最多 4 项。按末行推进 offset。')
-    lines.push('标明抽样、截断和失败，查全补漏。')
+    lines.push('标明抽样、截断和失败。')
   } else if (ptc && has('read')) {
     lines.push('独立读取每批最多 4 项，按需设 offset、limit，标明失败和未读范围。')
   }
   if (has('todo_write')) lines.push('多阶段用 todo_write 列目标，随操作同步完整清单，收尾只勾已核验项。')
-  if (has('read_image')) lines.push('按需用 read_image。')
   if (has('ops_inspect_local_file')) lines.push('查版本或十六进制用 ops_inspect_local_file。')
   if (has('ops_load_sdk')) {
-    const status=has('ops_status')?'ops_status 看本步 active、下步 nextActive。':''
-    lines.push('优先原生。用 ops_load_sdk 选 1–5 个原名替换上批，下步生效。'+status)
+    const status=has('ops_status')?'ops_status 查 active、nextActive。':''
+    lines.push('已声明的扩展直接用。缺少时随首批检查用 ops_load_sdk 选 1–5 个原名，下步替换。'+status)
   }
-  if (has('ops_read_files')) lines.push('ops_read_files 逐项查 error 和 nextOffset。有 data.nextIndex 时取 files.slice(data.nextIndex) 继续。')
+  if (has('ops_read_files')) lines.push('多文件优先 ops_read_files({files:[{path}]})，逐项查 error、nextOffset。未处理项从 data.nextIndex 续读。')
   if (any('ops_grep','ops_glob')) lines.push('搜索查 data.scanComplete 和 pageComplete，续页保留原查询，以 continuation 替换 offset。')
   if (has('ops_grep')) {
     const args='{"path":"app.log","pattern":".","logFormat":"kv","where":["level=error"],"fields":["id"]}'
     const call='await tools.ops_grep('+args+')'
     const sample=!ptc?'ops_grep '+args:useInspect(sections)?'inspect('+call+')':call
-    lines.push('日志示例 '+sample+'。JSON 行用 jsonl。查 data.items[].line 原行号、fields、truncatedInLine 和 data.invalidRows。')
+    lines.push('日志字段筛选 '+sample+'。JSON 行用 jsonl。查 data.items[].line、fields、truncatedInLine 和 data.invalidRows。')
   }
   if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
-  if (any('ops_read_table','ops_read_pdf','ops_read_docx'))
-    lines.push('文档核对 data.scanComplete 和 revision。'+(has('ops_read_pdf')?'PDF 只读文字层。':''))
+  if (has('ops_read_pdf')) lines.push('PDF 用 ops_read_pdf，前 32 页仅文字层。')
+  if (has('ops_read_docx')) lines.push('DOCX 正文和表格用 ops_read_docx。')
+  if (has('ops_read_table')) lines.push('CSV/TSV 用 ops_read_table，按记录核对物理行号。')
   if (any('ops_edit_file','ops_write_file','ops_copy','ops_move','ops_remove'))
     lines.push('expectedRevision 用实读版本，冲突先核对新内容。')
   if (has('ops_replace')) lines.push('ops_replace 先 dryRun:true。逐文件检查结果，部分写入勿整批重放。')
@@ -143,7 +146,7 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
   if (ptc && any('pwsh','bash','ops_bash'))
     lines.push('查 exitCode、timedOut、aborted、stderr.text。jobId 仅表示启动'+(has('job_output')?'，用 job_output 核实 job.status。':'。'))
   if (any('edit','write','ops_edit_file','ops_write_file','ops_replace','ops_batch','pwsh','bash','ops_bash'))
-    lines.push('复用现有校验。选反例和相邻边界，先确认旧版因目标缺陷失败。最小修改，核对差异并复测，区分语法检查、测试、实际运行，注明未验项。')
+    lines.push('复用现有校验。修错用最小反例隔离单一条件，确认旧版因目标缺陷失败，修复后复测相邻边界，证据足够就收尾。区分语法检查、测试、实际运行。')
   if (!lines.length) return ''
   lines.push('仅用已声明工具，拒绝后不绕过权限。')
   return lines.join('\n')
@@ -154,14 +157,18 @@ export function rewriteGuide(key,text) {
   if (key==='tools:sdk') {
     const at=text.indexOf(lead)
     const output=at>0 && at<3000 && display.get(fingerprint(text.slice(0,at)))
-    if (output) return ptcHelp+output+'程序内筛选汇总，回传必要片段、位置、遗漏和错误。\n\n'+text.slice(at)
+    if (output) {
+      const syntax=text.slice(0,at).includes('the body of an async TypeScript function')
+        ? '（异步 TypeScript 函数体，只用可擦除类型，不用 enum 或 namespace）。' : '（程序，不用顶层 return）。'
+      return ptcHelp+syntax+'\n'+programHelp+output+'程序内筛选汇总，回传必要片段、位置、遗漏和错误。\n\n'+text.slice(at)
+    }
   }
   const rule=stock.get(key)
-  return rule && fingerprint(text)===rule[0] ? rule[1] : text
+  return rule && rule[0].split(' ').includes(fingerprint(text)) ? rule[1] : text
 }
 
 export function availableExamples(sections,tools,names=capabilities(sections,tools)) {
-  if (!functionBody(sections)) return []
+  if (!supportsPrograms(sections)) return []
   const inspect=useInspect(sections)
   const snippets=[]
   if (names.has('read')) snippets.push(inspectRecipe)

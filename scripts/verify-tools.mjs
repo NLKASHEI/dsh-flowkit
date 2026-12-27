@@ -67,6 +67,13 @@ try {
   assert.deepEqual(initial.active,[])
   assert.deepEqual(initial.nextActive,[])
   assert.equal(initial.bash,true)
+  ctx.emit('agent/inbox/claimed',{agent,turn:1,message:{role:'user',source:{kind:'user'},
+    content:[{type:'text',text:'关联多份日志并提取字段'}]}})
+  await change()
+  assert.deepEqual((await invoke('status',{})).active,['grep'])
+  ctx.emit('session/event',agent.session,{type:'turn/end',data:{turn:1},time:Date.now()})
+  await change()
+  assert.deepEqual((await invoke('status',{})).active,[])
   async function group(...tools) {
     const prior=active()
     const r=await invoke('load_sdk',{tools})

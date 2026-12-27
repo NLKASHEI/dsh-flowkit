@@ -75,12 +75,13 @@ try {
   } })
   const tools = ctx.get('tools')
   const agent = { ctx, id: 'offline', session: {
-    id: 'offline', header: { isSeeded: false, delegationDepth: 0 }, append: () => ({ seq: 1 }),
+    id: 'offline', readonlyView() { return this }, snapshotEvents: () => [], inheritedEventCount: 0,
+    header: { isSeeded: false, delegationDepth: 0 }, append: () => ({ seq: 1 }),
   } }
   // Drive the functions that the host actually offers this program, without evaluating any code.
   let program, seq = 0
   const runtime = {
-    language: 'typescript', programFormat: 'function-body',
+    language: 'typescript', programFormat: 'scoped-repl',
     resolve: input => input,
     async run({ bindings }) {
       const { value } = await program(bindings.find(b => b.global === 'tools').functions)
@@ -149,6 +150,20 @@ try {
   assert(preview.content[0].text.length < longText.length)
   assert.match(preview.content[0].text, /inspect\(await tools\.read\(.*saved\.txt/)
 
+  // DSH claims inbox messages before taking a tool snapshot.
+  const claim = text => ctx.emit('agent/inbox/claimed', { agent, turn: 1,
+    message: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } })
+  claim('筛选两份日志并关联请求')
+  const suggested = await select()
+  assert.deepEqual(active(suggested), [...base, 'ops_grep'].sort())
+  assert.match(suggested.sections.find(s => s.name === 'prompt-lean:flow').text, /inspect\(await tools\.ops_grep/)
+  assert.doesNotMatch(suggested.sdk, /异步 TypeScript 函数体/)
+  writeFileSync('events.log','id=A ok=true\nid=B ok=false\n')
+  const matching = await invoke(suggested, t => t.ops_grep({path:'events.log', pattern:'.',
+    logFormat:'kv', where:['ok=false'], fields:['id']}))
+  assert.equal(matching.data.items[0].line, 2)
+  assert.equal(matching.data.items[0].fields.id, 'B')
+  assert.match((await slash('status')).text, /专属工具调用 1 次/)
   const { createScope } = await load('scope')
   const scope = createScope(ctx, agent)
   const scopedTools = scope.ctx.get('tools')
@@ -162,10 +177,12 @@ try {
     lift()
   }
   await scope.dispose()
+  ctx.emit('session/event',agent.session,{type:'turn/end',seq:0,data:{turn:1},time:Date.now()})
 
   const ready = await select()
   const change = await invoke(ready, t => t.ops_load_sdk({ tools: ['grep'] }))
   assert.equal(change.data?.nextTurn, true)
+  claim('读取 report.pdf') // an explicit selection still wins
   assert.deepEqual(active(ready), base)
   const pending = await invoke(ready, status)
   assert.deepEqual(pending.active, [])
@@ -199,7 +216,7 @@ try {
   unmount()
   tools.setRoot(new NativeToolRegistry())
   for (const viewer of [agent, undefined]) assert(!tools.getAll(viewer).some(t => t.name.startsWith('ops_')))
-  console.log('PASS', version, 'PTC SDK, read preview, 4+16, next-step activation, scoped restrictions, guarded grep, toggles, native isolation')
+  console.log('PASS', version, 'PTC SDK, read preview, task reader, 4+16, next-step activation, scoped restrictions, guarded grep, toggles, native isolation')
 } finally {
   try { await ctx?.fiber?.dispose() } finally {
     process.chdir(original)

@@ -111,6 +111,7 @@ test('flow separates SDK capabilities, continuation conventions and validation c
   assert.match(base,/多关键词/)
   assert.match(base,/4 项/)
   assert.match(base,/nextActive/)
+  assert.doesNotMatch(base,/优先原生/)
   assert.match(base,/语法检查.*实际运行/)
   assert.match(base,/exitCode/)
   assert.doesNotMatch(base,/ops_batch|ops_result|ops_bash|ops_read_files|job_output|data.nextIndex|continuation/)
@@ -118,7 +119,7 @@ test('flow separates SDK capabilities, continuation conventions and validation c
   assert.match(search,/scanComplete.*pageComplete.*continuation/)
   assert.doesNotMatch(search,/ops_load_sdk|ops_read_files|nextIndex/)
   const files=workflow(sections(['ops_read_files']))
-  assert.match(files,/data.nextIndex/)
+  assert.match(files,/多文件优先 ops_read_files.*data.nextIndex/)
   assert.doesNotMatch(files,/continuation/)
   assert.match(workflow(sections(['ops_batch'])),/plan.*resume/)
   assert.match(workflow(sections(['ops_read_pdf'])),/文字层.*\n.*data.nextOffset/)
@@ -194,7 +195,7 @@ test('combine related operations only in PTC, pair checklist with verified work'
   const guide=workflow(sections(names))
   assert.match(guide,/同一 run_code.*成功再执行依赖项/)
   assert.match(guide,/todo_write.*随操作.*只勾已核验项/)
-  assert.match(guide,/反例.*相邻边界.*旧版因目标缺陷失败/)
+  assert.match(guide,/反例.*单一条件.*旧版因目标缺陷失败.*相邻边界.*收尾/)
   assert.doesNotMatch(workflow(sections(names,'REPL')),/run_code|await|allSettled/)
 })
 test('active log example is executable and limited to the available SDK mode',async()=>{
@@ -204,4 +205,10 @@ test('active log example is executable and limited to the available SDK mode',as
   assert.deepEqual(args,{path:'app.log',pattern:'.',logFormat:'kv',where:['level=error'],fields:['id']})
   assert.match(guide,/jsonl.*line.*truncatedInLine.*data.invalidRows/)
   assert.doesNotMatch(workflow(sections(['ops_grep'],'REPL')),/await tools/)
+})
+
+test('stock read guide matches the newer range wording but leaves overrides intact',()=>{
+  const read='Use the read tool — not shell commands like cat, sed, head, or tail — to inspect text files. Use offset and limit to read a line range or continue a large file.'
+  assert.match(rewriteGuide('tool:read',read),/单文件.*read.*offset.*limit/)
+  assert.equal(rewriteGuide('tool:read',read+'!'),read+'!')
 })

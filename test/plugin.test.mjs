@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apply, clarifyNotice } from '../src/index.mjs'
+import { progressText, scopeText } from '../src/session.mjs'
 import { compactSdk } from '../src/compact.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
@@ -79,6 +80,41 @@ test('progress is single, scoped, and preserves custom sections, contexts and to
     const shape={sections:[{name,text:'x'}]}
     assert.equal(await run('system-prompt/assemble',shape),shape)
   }
+})
+test('native progress guidance keeps only the extra cadence and scope rules',async()=>{
+  const assemble='system-prompt/assemble'
+  const run=plugin()
+  const native={name:'behavior:progress-updates',text:'Send updates before starting and at natural checkpoints.',order:1100}
+  const base={sections:[native]}
+  const out=await run(assemble,base)
+  assert.equal(out.sections[0],native)
+  assert.equal(out.sections.length,2)
+  const extra=out.sections[1].text
+  assert(extra.includes(scopeText))
+  assert(!extra.includes(progressText))
+  assert.match(extra,/合并.*静默.*频率/)
+  assert.equal(await run(assemble,out),out)
+  assert.equal(await run(assemble,base,{agent:{parent:{}}}),base)
+  assert.equal(await run(assemble,base,{agent:{},outputSchema:{}}),base)
+  assert.equal(await plugin({progress:false})(assemble,base),base)
+  const cadence=(await plugin({flow:false})(assemble,base)).sections[1].text
+  assert.equal(extra,scopeText+'\n'+cadence)
+  for (const sections of [[],[{...native,text:'  '}],[{...native,name:'custom:progress-updates'}]]) {
+    assert.equal((await run(assemble,{sections})).sections.at(-1).text,scopeText+'\n'+progressText)
+  }
+})
+test('native progress does not disable timed reminders or their counters',async()=>{
+  const hooks={},commands={},agent={session:{header:{}}}
+  apply({on:(name,fn)=>hooks[name]=fn,inject:(_,fn)=>fn({commands:{register:c=>commands[c.name]=c}})},
+    {compat:false})
+  const base={sections:[{name:'behavior:progress-updates',text:'Send updates at checkpoints.'}]}
+  await hooks['system-prompt/assemble'](base,{agent},async()=>base)
+  const step=n=>hooks['agent/pre-step']({agent,turn:1,step:n},async()=>({kind:'enter',messages:[]}))
+  await step(1)
+  hooks['session/event'](agent.session,{type:'assistant/message',time:Date.now()-60000,
+    data:{turn:1,step:1,message:{content:[{type:'text',text:'开始核对'},{type:'tool-call'}]}}})
+  assert.equal((await step(2)).messages.at(-1)?.source.kind,'dsh-flowkit')
+  assert.match(commands.flowkit.handler({agent}).text,/进度提醒 1 次，带可见正文的工具步骤 1 次/)
 })
 test('step declarations feed native guidance and additions have explicit section order',async()=>{
   const run=plugin()

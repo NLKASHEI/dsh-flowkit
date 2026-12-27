@@ -4,12 +4,12 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 
 ### DSH 兼容性
 
-3.0.6 根据宿主提供的工具接口选择实现。保留旧版执行器，适配新版 PTC 注册表、工具说明和 `inspect` 输出。在 Windows 上验证了以下组合。
+自 3.0.6 起，根据宿主提供的工具接口选择实现。保留旧版执行器，适配新版 PTC 注册表、工具说明和 `inspect` 输出。在 Windows 上验证了以下组合。
 
 | DSH 内核 | 验证范围 |
 | --- | --- |
 | 0.2.2-rc.1 | DSH NEXT 2.0.22-next 桌面端、工具执行、文件读写、持久 Bash |
-| 0.3.0-rc.5、0.4.0-rc.1 | CLI 安装包、PTC 提示词组装、按需加载、权限限制、原生搜索和长文本预览。模拟会话、TypeScript 程序和暂存服务，未调用模型 |
+| 0.3.0-rc.5、0.4.0-rc.1 | CLI 安装包、PTC 提示词组装、按需加载、权限限制、原生搜索和长文本预览。自动化测试模拟会话、TypeScript 程序和暂存服务，另用 Flash 做日志筛选实测 |
 
 新版通过宿主内部的 `selectBaseRoot` 查询当前会话的工具。若宿主改动注册表，FlowKit 会停止提供无法确认权限的接口。未识别的工具说明保留原文。后续内核可用文末的兼容性测试复核。
 
@@ -19,13 +19,13 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.6](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.6)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.0.7](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.0.7)。
 
 ~~~text
-github:NLKASHEI/dsh-flowkit#v3.0.6
+github:NLKASHEI/dsh-flowkit#v3.0.7
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.6`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.6/dsh-flowkit-3.0.6.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.0.7`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.0.7/dsh-flowkit-3.0.7.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/flowkit bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -34,10 +34,18 @@ github:NLKASHEI/dsh-flowkit#v3.0.6
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `flowkit-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.6
+dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.7
 ~~~
 
 ## 日常使用
+
+### 3.0.7 工具选择
+
+- 主会话收到明确的读取请求时，首步可额外提供 **一个只读工具**。日志筛选与关联对应 `ops_grep`，多文件读取对应 `ops_read_files`，CSV/TSV、PDF、DOCX 分别对应 `ops_read_table`、`ops_read_pdf`、`ops_read_docx`。只提供工具声明，实际调用由模型决定，仍须通过宿主权限检查。
+- 临时选择随本轮结束清除。通过 `ops_load_sdk` 手动选择的工具优先，仍按下一步替换、跨轮保留的原规则运行。用 `/flowkit reset` 清空。关闭工作流指引（`flow: false`）也会关闭自动选择。
+- 用 `/flowkit status` 查看实际专属工具调用次数。加载工具、查询状态和发出建议都不计入。支持新版交互式运行环境的 `inspect` 示例。
+- 宿主已有开工和节点汇报指引时，保留原文，只补充合并频率和用户偏好。仍会在长时间没有可见进度时提醒。修错时建议用最小反例隔离单一条件，复测相关边界后收尾。
+
 
 以下命令均可把 `/flowkit` 换成 `/lean`。两个名称共享同一会话的开关、计数和 Bash 环境。
 
@@ -45,7 +53,7 @@ dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.0.6
 
 | 命令 | 功能 |
 | --- | --- |
-| `/flowkit` 或 `/flowkit status` | 看提示词组装前后的字符数、程序执行次数、子调用数、读文件次数和错误结果 |
+| `/flowkit` 或 `/flowkit status` | 看提示词组装前后的字符数、程序执行次数、子调用数、专属工具调用次数、读文件次数和错误结果 |
 | `/flowkit bash` | 查看本会话的 Bash 状态和按需接口数量 |
 | `/flowkit reset` | 停掉本会话持久 Bash，清空统计、按需接口、结果引用及计划。DSH 管理的暂存文件遵循宿主清理策略。独立的宿主后台作业仍交给 job_kill 管理 |
 | `/flowkit examples` | 仅展示适用于当前工具集的 TypeScript 示例 |
@@ -132,13 +140,13 @@ return await tools.ops_grep({
 
 以下是 DSH NEXT 2.0.22-next 原版 `app.asar` 的离线 PTC 样本。TypeScript 6.0.3 双向检查了工具名、参数和返回类型。
 
-| 工具组合 | 原始 SDK 字符数 | 3.0 版字符数 |
+| 工具组合 | 原始 SDK 字符数 | 3.0.7 字符数 |
 | --- | ---: | ---: |
 | 31 个原生工具 | 50,729 | 23,388 |
-| 加 4 个常驻接口 | 53,051 | 25,564 |
-| 再加载 5 个扩展 | 56,086 | 27,674 |
+| 加 4 个常驻接口 | 53,064 | 25,577 |
+| 再加载 5 个扩展 | 56,099 | 27,687 |
 
-同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.1 减少约 22.7%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
+同一套 35 个工具在 2.0.1 的声明为 33,077 字符，3.0.7 减少约 22.7%。以上统计仅含 SDK 声明，按 UTF-16 码元计。完整提示词还包含身份、其他插件、任务指引等内容。实际耗时和模型行为随任务、模型与缓存变化。
 
 `scripts/verify-host.mjs` 复测上述三组声明。`scripts/verify-runtime.mjs` 检查审批通知、任务范围、步骤提醒、开关及子代理隔离。通过桌面 Electron 的 Node 模式运行 `test/client.test.mjs` 并将 DSH_TEST_APP 指向应用归档，可验证会话事件、客户端模块与 React 渲染，界面插槽使用模拟环境。
 
