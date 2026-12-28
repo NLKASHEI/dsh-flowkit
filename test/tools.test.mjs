@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerTools, catalog, outcome } from '../src/tools.mjs'
 
-function fixture(t,config={}) {
+function fixture(t) {
   const events={}
   const disabled=new WeakSet(), definitions=new Map(), conditions=new Map(), cleanups=[]
   const natives=['read','edit','write','pwsh','bash','glob','grep']
@@ -25,7 +25,7 @@ function fixture(t,config={}) {
     },
   }
   const host={validateJsonSchemaValue:()=>[],library(){throw new Error('unreachable')}}
-  const api=registerTools(ctx,host,disabled,config)
+  const api=registerTools(ctx,host,disabled)
   t.after(async()=>{for(const cleanup of cleanups.reverse())await cleanup()})
   function resolveStep(agent){
     const admitted=new Map([...registry].filter(([name])=>!conditions.has(name)||conditions.get(name)({agent})))
@@ -42,10 +42,9 @@ function fixture(t,config={}) {
     }
     return {
       agent,invoke,next(){toolSet=resolveStep(agent)},
-      claim(text,kind='user'){
-        events['agent/inbox/claimed']?.({agent,message:{role:'user',source:{kind},content:[{type:'text',text}]}})
+      claim(text){
+        events['agent/inbox/claimed']?.({agent,message:{role:'user',source:{kind:'user'},content:[{type:'text',text}]}})
       },
-      end(){events['session/event'](agent.session,{type:'turn/end'})},
       load:(...tools)=>invoke('load_sdk',{tools}),
       status:()=>invoke('status'),
       reset:()=>api.reset(agent,true),
@@ -136,57 +135,35 @@ test('tool lookup without a step never claims every registered extension is acti
   assert.ok(result.available.length>0)
 })
 
-test('task readers are scoped, visible at selection and replaced by manual choices',async t=>{
-  const {session,disabled,registry}=fixture(t)
-  const a=session(), b=session()
-  a.claim('逐单关联三份日志，在原版上回放')
+test('requests never select extensions and only load_sdk changes the next step',async t=>{
+  const {session}=fixture(t)
+  const a=session()
+  for(const text of ['逐单关联三份日志，在原版上回放','读取 report.pdf','核对 report.csv','读取两份文件']){
+    a.claim(text); a.next()
+    const {active,nextActive}=await a.status()
+    assert.deepEqual(active,[],text)
+    assert.deepEqual(nextActive,[],text)
+  }
+  assert.equal((await a.load('logs')).status,'completed')
   assert.deepEqual((await a.status()).active,[])
-  a.next(); b.next()
-  assert.deepEqual((await a.status()).active,['logs'])
-  assert.deepEqual((await b.status()).active,[])
-  a.claim('读取 report.pdf','runtime-context')
-  a.next()
-  assert.deepEqual((await a.status()).active,['logs'])
-  a.end(); a.next()
-  assert.deepEqual((await a.status()).active,[])
-  a.claim('读取两份文件'); a.next()
-  assert.deepEqual((await a.status()).active,['read_files'])
-  await a.load('stat')
   a.claim('读取 report.pdf'); a.next()
-  assert.deepEqual((await a.status()).active,['stat'])
-  a.end(); a.next()
-  assert.deepEqual((await a.status()).active,['stat'])
+  assert.deepEqual((await a.status()).active,['logs'])
   await a.reset()
-  a.claim('核对 report.csv'); a.next()
-  assert.deepEqual((await a.status()).active,['read_table'])
-  await a.reset(); a.next()
+  a.claim('分析 error.log'); a.next()
   assert.deepEqual((await a.status()).active,[])
-  disabled.add(a.agent)
-  a.claim('分析 error.log')
-  disabled.delete(a.agent); a.next()
-  assert.deepEqual((await a.status()).active,[])
-  registry.delete('grep')
-  a.claim('筛选日志'); a.next()
-  assert.deepEqual((await a.status()).active,[])
-  assert.deepEqual((await a.status()).nextActive,[])
 })
 
-test('suggestions are optional, read-only and ignore broad or foreign requests',async t=>{
-  const {session}=fixture(t), a=session()
-  for(const [text,expected] of [
-    ['read REPORT.PDF','read_pdf'],['对比两个 DOCX 文档','read_docx'],
-    ['分析 a.tsv 表格','read_table'],['read several files','read_files'],
-    ['filter server.ndjson','logs'],['检索纯文本日志中的报错','grep'],['读取单个 README'],['新增日志打印'],
-    ['生成一个 PDF'],['分析 x.xlsx'],['是否可行，统计日志里的请求'],['仅用原生筛选日志'],
-    ['不要用扩展工具读取 test.csv'],['编辑多个文件'],['删除日志文件']
-  ]){
-    a.claim(text); a.next()
-    assert.deepEqual((await a.status()).active,expected?[expected]:[],text)
+test('logs require native read and grep as well as permission to use ops_grep',async t=>{
+  for(const name of ['read','grep','ops_grep','ops_logs']){
+    const {session,registry}=fixture(t)
+    const a=session()
+    assert.equal((await a.load('logs')).status,'completed')
+    registry.delete(name)
+    a.next()
+    const {active,nextActive,available}=await a.status()
+    assert.deepEqual(active,[],name)
+    assert.deepEqual(nextActive,[],name)
+    assert.ok(!available.includes('logs'),name)
+    assert.equal((await a.load('logs')).error.code,'INVALID_ARGUMENT',name)
   }
-  a.agent.session.header.delegationDepth=1
-  a.claim('过滤日志'); a.next()
-  assert.deepEqual((await a.status()).active,[])
-  const off=fixture(t,{flow:false}).session()
-  off.claim('统计日志'); off.next()
-  assert.deepEqual((await off.status()).active,[])
 })

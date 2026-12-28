@@ -108,10 +108,10 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
     lines.push('ops_bash 仅用 Bash 语法，跨步保留目录或变量才设 persistent:true。'+git)
   }
   if (ptc && any('read','edit','write','pwsh','bash','ops_bash'))
-    lines.push('合并到同一 run_code，核实成功再执行依赖项。')
+    lines.push('相关操作合入同一 run_code，核实成功再执行依赖项。')
   if (has('grep','read')) {
     lines.push('workdir 不影响 read。grep 合并多关键词，按路径和行号去重，复用已读内容。')
-    if (ptc) lines.push('独立只读用 Promise.allSettled，每批最多 4 项。按末行推进 offset。')
+    if (ptc) lines.push('独立只读用 Promise.allSettled，每批最多 4 项。')
     lines.push('标明抽样、截断和失败。')
   } else if (ptc && has('read')) {
     lines.push('独立读取每批最多 4 项，按需设 offset、limit，标明失败和未读范围。')
@@ -120,9 +120,9 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
   if (has('ops_inspect_local_file')) lines.push('查版本或十六进制用 ops_inspect_local_file。')
   if (has('ops_load_sdk')) {
     const status=has('ops_status')?'ops_status 查 active、nextActive。':''
-    lines.push('已声明的扩展直接用。缺少时随首批检查用 ops_load_sdk 选 1–5 个原名，下步替换。'+status)
+    lines.push('按需用 ops_load_sdk 选 1–5 个原名，下步替换。'+status)
   }
-  if (has('ops_read_files')) lines.push('多文件优先 ops_read_files({files:[{path}]})，逐项查 error、nextOffset。未处理项从 data.nextIndex 续读。')
+  if (has('ops_read_files')) lines.push('ops_read_files 逐项查 error、nextOffset，未处理项从 data.nextIndex 续读。')
   if (any('ops_grep','ops_glob','ops_logs')) lines.push('搜索查 data.scanComplete 和 pageComplete，续页保留原查询，以 continuation 替换 offset。')
   if (any('ops_logs','ops_grep')) {
     const simple=has('ops_logs'), name=simple?'ops_logs':'ops_grep'
@@ -130,12 +130,11 @@ export function workflow(sections, tools, names=capabilities(sections,tools)) {
     const call='await tools.'+name+'('+args+')'
     const sample=!ptc?name+' '+args:useInspect(sections)?'inspect('+call+')':'return '+call
     const mode=simple?'只传 path 查 data.keys。':'JSON 行用 jsonl。'
-    lines.push('结构化日志优先 '+sample+'。'+mode+'行号在 data.items[].line。复用 fields，查 truncatedInLine、data.invalidRows 和 data.nextAction。')
+    lines.push('日志示例 '+sample+'。'+mode+'行号在 data.items[].line。查 truncatedInLine、data.invalidRows 和 data.nextAction。')
   }
   if (has('ops_result')) lines.push('ops_result 用 page 筛选投影，offset 从 0 起，用完 release。')
-  if (has('ops_read_pdf')) lines.push('PDF 用 ops_read_pdf，前 32 页仅文字层。')
-  if (has('ops_read_docx')) lines.push('DOCX 正文和表格用 ops_read_docx。')
-  if (has('ops_read_table')) lines.push('CSV/TSV 用 ops_read_table，按记录核对物理行号。')
+  if (any('ops_read_table','ops_read_pdf','ops_read_docx'))
+    lines.push('文档核对 data.scanComplete 和 revision。'+(has('ops_read_pdf')?'PDF 只读前 32 页文字层。':''))
   if (any('ops_edit_file','ops_write_file','ops_copy','ops_move','ops_remove'))
     lines.push('expectedRevision 用实读版本，冲突先核对新内容。')
   if (has('ops_replace')) lines.push('ops_replace 先 dryRun:true。逐文件检查结果，部分写入勿整批重放。')

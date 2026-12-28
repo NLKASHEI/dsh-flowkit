@@ -1,7 +1,6 @@
 import { dirname, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { isModern, includeTools, stepBindings } from './registry.mjs'
-import { requestedReader } from './session.mjs'
 import { hostIO, loadHost } from './host.mjs'
 import { createPersistent } from './persistent.mjs'
 import { findBash, shellTool, runBash } from './shell.mjs'
@@ -30,7 +29,7 @@ function required(key) {
 export const catalog={
   bash:shellTool, inspect_local_file,
   load_sdk:{
-    description:'已声明的扩展直接调用。其余用 1–5 个原名替换下一步扩展。可选 '+names.join(', '),
+    description:'传 1–5 个原名替换下一步扩展。可选 '+names.join(', '),
     parameters:{type:'object',properties:{tools:{type:'array',items:{type:'string'}}},required:['tools'],additionalProperties:false}},
   status:{
     description:'active 为本步扩展，nextActive 为下步选择，available 为可加载原名。',
@@ -65,29 +64,8 @@ export function registerTools(ctx,host,disabled,config={}) {
   },bashPath)
   ctx.effect(()=>()=>shell.close())
   function state(agent) {
-    if(!states.has(agent)) states.set(agent,{records:createRecords()})
+    if(!states.has(agent)) states.set(agent,{nextActive:new Set(),records:createRecords()})
     return states.get(agent)
-  }
-  // Claimed input precedes tool selection on both host APIs. A choice only
-  // affects visibility. Manual selections survive turns and take precedence.
-  const suggested=new WeakMap(), empty=new Set()
-  function selection(agent) {
-    const automatic=suggested.get(agent.session)
-    return states.get(agent)?.nextActive ?? (automatic?.agent===agent ? automatic.keys : empty)
-  }
-  if(config.flow!==false) {
-    ctx.on('agent/inbox/claimed',({agent,message})=>{
-      if(message?.role!=='user' || message.source?.kind!=='user' || !agent?.session) return
-      const {session}=agent, header=session.header
-      if(agent.parent || header?.delegationDepth>0 || header?.isSeeded || header?.outputSchema) return
-      suggested.delete(session)
-      if(disabled.has(agent) || states.get(agent)?.nextActive) return
-      const key=requestedReader(message)
-      if(key) suggested.set(session,{agent,keys:new Set([key])})
-    },{global:true})
-    ctx.on('session/event',(session,event)=>{
-      if(event.type==='turn/end') suggested.delete(session)
-    })
   }
   function allowed(key,agent,scope) {
     if(!agent || disabled.has(agent) || (key==='bash'&&!bashPath)) return false
@@ -95,7 +73,7 @@ export function registerTools(ctx,host,disabled,config={}) {
     return required(key).every(name=>modern?scope.has(name):ctx.tools.get(name,agent,scope))
   }
   function visible(key,agent,bindings) {
-    if(!agent || (Object.hasOwn(extra,key) && !selection(agent).has(key))) return false
+    if(!agent || (Object.hasOwn(extra,key) && !states.get(agent)?.nextActive.has(key))) return false
     if(!modern && !ctx.tools.selectExecutor(agent).sections?.some(s=>s.name==='tools:sdk')) return false
     return allowed(key,agent,bindings)
   }
@@ -123,7 +101,7 @@ export function registerTools(ctx,host,disabled,config={}) {
             // tools.get() returns registrations, including inactive tools.
             const current=name=>modern ? !!exec.toolStep && scope.has('ops_'+name)
               : !!toolSet && !!ctx.tools.get('ops_'+name,agent,toolSet)
-            return {active:names.filter(current),nextActive:[...selection(agent)].filter(eligible),
+            return {active:names.filter(current),nextActive:[...local.nextActive].filter(eligible),
               available:names.filter(eligible),bash:current('bash') && allowed('bash',agent,scope),
               persistent:shell.active(agent)}
           }
@@ -161,11 +139,11 @@ export function registerTools(ctx,host,disabled,config={}) {
   ctx.logger?.info?.('DSH FlowKit tools ready. 4 base + '+names.length+' deferred. Bash '+(bashPath?'available':'missing'))
   return {
     async reset(agent,all=false) {
-      if(all) { states.delete(agent); suggested.delete(agent.session) }
+      if(all) states.delete(agent)
       await shell.reset(agent)
     },
     status(agent) {
-      const n=selection(agent).size
+      const n=states.get(agent)?.nextActive.size??0
       return '下步已选择扩展接口 '+n+' / '+names.length+'。持久 Bash '+(!bashPath?'不可用':shell.active(agent)?'运行中':'待命')+'。'
     }
   }

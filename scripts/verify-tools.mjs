@@ -70,11 +70,14 @@ try {
   ctx.emit('agent/inbox/claimed',{agent,turn:1,message:{role:'user',source:{kind:'user'},
     content:[{type:'text',text:'关联多份日志并提取字段'}]}})
   await change()
+  assert.equal(active().length,4)
+  assert.deepEqual((await invoke('status',{})).nextActive,[])
+  await group('logs')
   assert.deepEqual((await invoke('status',{})).active,['logs'])
   writeFileSync('sample.log','ok=true id=1\nok=false id=2\n')
   const record=await invoke('logs',{path:'sample.log',where:['ok=false'],fields:['id']})
   assert.deepEqual(record.data.items,[{path:'sample.log',line:2,fields:{id:'2'}}])
-  ctx.emit('session/event',agent.session,{type:'turn/end',data:{turn:1},time:Date.now()})
+  await slash('reset')
   await change()
   assert.deepEqual((await invoke('status',{})).active,[])
   async function group(...tools) {

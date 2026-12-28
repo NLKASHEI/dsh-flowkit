@@ -111,49 +111,14 @@ test('previews, writes, commands, failures and validation reset buffered and pen
   }
 })
 
-const broadPage=(name='private',text='SECRET')=>page(1,40,80,{
-  path:'/repo/'+name+'.ndjson',
-  lines:Array.from({length:40},(_,i)=>({number:i+1,text:text.repeat(50)})),
-})
-
-test('a spill warns once before a repeated unbounded read and never claims full coverage',()=>{
+test('repeating a previewed large read never claims complete coverage',()=>{
   const h=pathHints()
-  for (let pass=0; pass<3; pass++) {
-    for (const name of ['private','second','third']) h.observe(read(name),broadPage(name))
+  const big=page(1,40,80,{lines:Array.from({length:40},(_,i)=>({number:i+1,text:'x'.repeat(300)}))})
+  for(let i=0;i<3;i++){
+    h.observe(read('private'),big)
     h.preview()
-    h.preview() // Both the plugin and the host can shorten an output.
-    assert.equal(h.takeBroad(),pass===0)
-    const hint=h.takeRepeat()
-    if (pass!==1) assert.equal(hint,'')
-    else {
-      assert.match(hint,/重复请求.*可能不完整.*筛选/)
-      assert.doesNotMatch(hint,/SECRET|private|third|已读|offset=/)
-    }
+    assert.equal(h.takeRepeat(),'')
   }
-})
-
-test('spilled requests distinguish repeats from changed windows, targeted reads and invalidation',()=>{
-  for(const next of ['again','changed','target','write','failure','cwd']){
-    const h=pathHints()
-    h.observe(read('private'),broadPage())
-    h.preview()
-    assert.equal(h.takeBroad(),true)
-    if(next==='write')h.observe({name:'edit'},{value:{}})
-    if(next==='failure')h.observe(read('private'),failure('failed'))
-    if(next==='cwd')h.observe({name:'working_directory',arguments:{cd:'x'}},{value:{cwd:'/x'}})
-    const request=read('private')
-    if(next==='target')request.arguments.limit=40
-    h.observe(request,broadPage('private',next==='changed'?'CHANGE':'SECRET'))
-    assert.equal(!!h.takeRepeat(),next==='again',next)
-  }
-  const h=pathHints()
-  h.observe(read('private'),broadPage())
-  assert.equal(h.takeBroad(),false)
-  h.preview()
-  assert.equal(h.takeBroad(),false)
-  h.observe({name:'read',arguments:{file_path:'private',limit:40}},broadPage())
-  h.preview()
-  assert.equal(h.takeBroad(),false)
 })
 
 test('ops_logs contributes matching path evidence without exposing projected fields',()=>{

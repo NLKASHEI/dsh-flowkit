@@ -156,22 +156,18 @@ test('failed parallel children and their failing wrapper coalesce into one path 
   assert.equal(h.meter().errors,5)
 })
 
-test('complex requests get one early, capability-scoped plan and log hint',()=>{
-  const h=harness({},{todo:true,logTool:true})
-  const task='复现并修复日志 secret.log 中的问题，补回归测试'
+test('only multi-part changes get a single checklist hint, independent of file type',()=>{
+  const h=harness()
+  const task='修复多个模块，分析日志 secret.log，补回归测试'
   const hint=h.step(1,0,task).content[0].text
   assert.match(hint,/todo_write.*同一步/)
-  assert.match(hint,/ops_load_sdk.*available/)
-  assert.doesNotMatch(hint,/ops_logs/)
-  assert.doesNotMatch(hint,/secret/)
+  assert.doesNotMatch(hint,/ops_|secret/)
   assert.equal(h.step(2,1,task),undefined)
   assert.equal(h.meter().plans,1)
-  assert.equal(h.meter().logs,1)
   assert.equal(harness({flow:false}).step(1,0,task),undefined)
-  assert.equal(harness().step(1,0,'静默运行，'+task),undefined)
-  assert.equal(harness().step(1,0,'不要列清单，重构多个模块'),undefined)
-  assert.equal(harness().step(1,0,'修复标题错字'),undefined)
-  assert.doesNotMatch(harness({},{}).step(1,0,task).content[0].text,/todo_write|ops_/)
+  assert.equal(harness({},{}).step(1,0,task),undefined)
+  for (const query of ['静默运行，'+task,'不要列清单，重构多个模块','修复标题错字','分析日志，查看 CSV 和 PDF'])
+    assert.equal(harness().step(1,0,query),undefined)
   assert.doesNotMatch(harness().step(1,0,'只讨论'+task).content[0].text,/todo_write|ops_/)
 })
 test('repeated reads are advisory and discarded on writes or incomplete displays',()=>{
@@ -231,62 +227,17 @@ test('consecutive PTC syntax failures get one targeted hint without echoing logs
   assert.deepEqual(run([error,error],false),[])
 })
 
-test('log guidance responds to failed selection and successful batches once without quoting data',()=>{
-  const h=harness({},{logReader:'ops_grep'})
-  const open=h.step(1,0,'关联日志 secret.log').content[0].text
-  assert.match(open,/ops_grep.*where/)
-  assert.doesNotMatch(open,/secret.log/)
-  const hit={status:'completed', data:{items:[{path:'PRIVATE',line:1,fields:{id:'SECRET'}}],invalidRows:0}}
-  const wide={status:'partial',data:{logHint:'wide-query',nextAction:'PRIVATE'}}
-  const empty={...hit,data:{...hit.data,logHint:'empty-fields'}}
-  for (const [i,values,expected] of [
-    [1,[empty,wide],/keys.*where/], [2,[empty],null], [3,[hit],null],
-    [4,[hit,hit],/复用.*行号.*补读/], [5,[hit,hit],null]
-  ]) {
-    h.call(i,i)
-    for (const value of values) h.result('ops_grep',value)
-    const msg=h.step(i+1,i)
-    if (expected) {
-      assert.match(msg.content[0].text,expected)
-      assert.doesNotMatch(JSON.stringify(msg),/PRIVATE|SECRET/)
-    } else assert.equal(msg,undefined)
-  }
-  for(const [config,caps,input] of [[{flow:false},{logReader:'ops_grep'},'go'],[{}, {},'go'],[{},{logReader:'ops_grep'},'静默运行']]){
-    const other=harness(config,caps)
-    other.step(1,0,input)
-    other.call(1,1)
-    other.result('ops_grep',wide)
-    assert.equal(other.step(2,2),undefined)
-  }
-})
-
-test('a spilled default read redirects to the available reader without echoing paths',()=>{
-  for (const logReader of ['ops_logs',undefined]) {
-    const h=harness({},{logReader})
-    h.step(1,0,'分析日志')
-    const value={path:'/private/name.log',offset:1,totalLines:120,
-      lines:Array.from({length:100},(_,i)=>({number:i+1,text:'SECRET'.repeat(21)}))}
-    for (let i=1;i<=2;i++) {
-      h.call(i,i)
-      h.tool({agent:h.agent,name:'read',arguments:{file_path:value.path},parent:{}},{value})
-      h.emit('tool/result',{message:{content:[{type:'text',text:'Full formatted result stored at: private'}]}})
-      const hint=h.step(i+1,i).content[0].text
-      assert.doesNotMatch(hint,/SECRET|private|name.log/)
-      assert.match(hint,i===1?/部分内容.*补缺口/:/重复请求.*不完整/)
-      assert.equal(hint.includes('ops_logs'),!!logReader && i===1)
-    }
-    assert.equal(h.meter().repeats,1)
-  }
-})
-
-test('only a declared log reader is suggested and no tool request wins',()=>{
-  const caps={logReader:'ops_logs'}
-  const h=harness({},caps)
-  assert.match(h.step(1,0,'筛选日志').content[0].text,/ops_logs.*where/)
+test('log results stay in the tool response without extra prompts or setup counts',()=>{
+  const h=harness()
+  assert.equal(h.step(1,0,'按字段筛选关联日志'),undefined)
   h.call(1,1)
+  h.result('ops_status')
+  h.result('ops_load_sdk')
   h.result('ops_logs',{status:'partial',data:{logHint:'empty-fields'}})
-  const hint=h.step(2,2).content[0].text
-  assert.match(hint,/data.keys/)
-  assert.doesNotMatch(hint,/outputMode|ops_grep/)
-  assert.equal(harness({},{logTool:true}).step(1,0,'仅用原生筛选日志'),undefined)
+  assert.equal(h.step(2,2),undefined)
+  h.call(2,2)
+  for(const name of ['ops_grep','ops_logs'])
+    h.result(name,{status:'completed',data:{items:[{fields:{id:'a'}}],invalidRows:0}})
+  assert.equal(h.step(3,3),undefined)
+  assert.equal(h.meter().ops,3)
 })

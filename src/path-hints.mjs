@@ -28,47 +28,22 @@ function missing(error) {
 // returned by the host, keeping bounded fingerprints instead of source text.
 function readHistory() {
   const files = new Map()
-  const spilled = new Map()
-  let broad = false, warned = false
   let pending, sent = false, retained = 0
   function drop(key) {
     retained -= files.get(key)?.rows.size ?? 0
     files.delete(key)
   }
-  function reset() {
+  function preview() {
     files.clear()
-    spilled.clear()
-    broad = false
     retained = 0
     pending = undefined
   }
-  // A shortened display cannot establish line coverage. Keep just one digest
-  // per large default window, so a focused follow-up is always legitimate.
-  function preview() {
-    for (const [key,file] of files) if (file.head) {
-      if (spilled.size >= 32) spilled.delete(spilled.keys().next().value)
-      spilled.set(key,file.head)
-      broad = true
-    }
-    files.clear()
-    retained = 0
-    if (!pending?.spill) pending = undefined
-  }
-  function takeBroad() {
-    for (const file of files.values()) file.head = undefined
-    const show = broad && !warned
-    warned ||= show
-    broad = false
-    return show
-  }
-  function track(value,args) {
+  function track(value) {
     if (sent) return
     const {offset,totalLines} = value
     const key = keys(value.path)?.[0]
     if (!key || !Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(totalLines)) return
     const lines = Object.getOwnPropertyDescriptor(value,'lines')?.value
-    const prior = spilled.get(key)
-    spilled.delete(key)
     if (pending?.key === key) pending = undefined
     if (!Array.isArray(lines) || !lines.length || lines.length > 2000 || offset+lines.length-1 > totalLines ||
         lines.some((r,i)=>r?.number !== offset+i || typeof r.text !== 'string' ||
@@ -90,10 +65,6 @@ function readHistory() {
       while (file.rows.has(next)) next++
       pending = {key,next:next<=totalLines ? next : null}
     }
-    const unbounded = offset === 1 && args && !Object.hasOwn(args,'limit')
-    file.head = unbounded && lines.reduce((n,row)=>n+row.text.length,0) > 10000
-      ? digest([totalLines,revision,...hashes].join(':')) : undefined
-    if (prior && prior === file.head) pending = {key,spill:true}
     if (file.rows.size+hashes.length > 4096) file.rows.clear()
     hashes.forEach((hash,i)=>file.rows.set(offset+i,hash))
     file.lastSize = hashes.length
@@ -103,15 +74,14 @@ function readHistory() {
   }
   function takeRepeat() {
     if (!pending) return ''
-    const {next,spill} = pending
+    const {next} = pending
     sent = true
-    reset()
-    if (spill) return '重复请求了相同的大段开头，先前回传可能不完整。按条件筛选或仅补读缺失区间。'
+    preview()
     return '同一文件这段已读，返回内容相同。' + (next
       ? '若需后文，从 offset='+next+' 继续，避免重复读取开头。'
       : '可复用已有结果，需要核验时再定向回读。')
   }
-  return {track,preview,reset,takeBroad,takeRepeat}
+  return {track,preview,takeRepeat}
 }
 
 const invalidate = new Set(['write','edit','apply_patch','pwsh','bash','ops_bash','ops_edit_file',
@@ -120,7 +90,7 @@ const invalidate = new Set(['write','edit','apply_patch','pwsh','bash','ops_bash
 // Turn-local fingerprints only. Never quote paths, errors or match text in model context.
 export function pathHints() {
   const found = new Map(), pending = new Map()
-  const {track,preview,reset,takeBroad,takeRepeat} = readHistory()
+  const {track,preview,takeRepeat} = readHistory()
   let sent = 0, cwd
   function record(path, failed) {
     const pair = keys(path)
@@ -139,20 +109,20 @@ export function pathHints() {
     const value = result.value
     const ops = exec.name.startsWith('ops_')
     const failed = result.isError || (ops && value?.status === 'error')
-    if (failed || invalidate.has(exec.name) || (ops && ['rejected','unknown','conflict'].includes(value?.status))) reset()
+    if (failed || invalidate.has(exec.name) || (ops && ['rejected','unknown','conflict'].includes(value?.status))) preview()
     if (!failed && exec.name === 'working_directory') {
       const next = keys(value?.cwd)?.[0]
       if (next && ((cwd && next !== cwd) || Object.getOwnPropertyDescriptor(exec,'arguments')?.value?.cd)) {
-        reset()
+        preview()
         found.clear()
         pending.clear()
       }
       cwd = next
     }
     if (!readers.has(exec.name)) return
-    const args = Object.getOwnPropertyDescriptor(exec,'arguments')?.value
-    if (!failed && exec.name === 'read' && value) track(value,args)
+    if (!failed && exec.name === 'read' && value) track(value)
     if (sent === 2 && !failed) return
+    const args = Object.getOwnPropertyDescriptor(exec,'arguments')?.value
     const path = args?.file_path ?? args?.path
     if (failed) {
       if (!path || !missing(result.isError ? result.error : value.error)) return
@@ -168,7 +138,7 @@ export function pathHints() {
       : exec.name === 'glob' ? value.paths : value.matches
     if (!Array.isArray(rows)) return
     for (const row of rows.slice(0,256)) {
-      if (row?.error) reset()
+      if (row?.error) preview()
       const item = typeof row === 'string' ? row : row?.path
       if (!row?.error || missing(row.error)) record(item,!!row?.error)
     }
@@ -186,5 +156,5 @@ export function pathHints() {
       ? '路径未找到。本轮成功结果中有同名项，先核对工作目录及同名项的父目录，再用完整路径查询。'
       : '路径未找到。核对会话工作目录，单条命令的 workdir 不会改变它。先列父目录或按文件名定位，再用完整路径重试。'
   }
-  return {observe,take,preview,takeBroad,takeRepeat}
+  return {observe,take,preview,takeRepeat}
 }

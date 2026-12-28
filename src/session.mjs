@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { pathHints } from './path-hints.mjs'
 
-export const progressText = '工具审批只管权限。长任务先用一句正文说计划，约 45 秒合并汇报新发现和下一步，遇阻及时说明。思考、工具标题不算汇报。简单任务直接答，服从用户的频率、静默和格式要求。'
-export const scopeText = '咨询可行性、原因或方案时只读核查。明确委托按范围执行，有关键歧义再澄清。'
+export const progressText = '工具审批只管权限。长任务先用一句正文说计划，之后约 45 秒合并汇报一次，只说新发现和下一步。其余步骤直接调用工具，勿逐步播报。关键阻碍或需用户决定时及时说明。思考、工具标题不算汇报。简单任务直接答，服从用户指定的频率、静默和格式。'
+export const scopeText = '先分清咨询与执行。仅询问可行性、原因或方案时只读核查并回答，不制作补丁或改文件。明确委托就按范围完成，只有关键歧义才澄清。'
 
 // Model context follows the host's source-attributed snapshot format. No
 // synthetic assistant reply, changes to typed messages, timers or extra runs.
@@ -14,12 +14,12 @@ function snapshot(text) {
 
 function counters() {
   return {runs:0,nested:0,reads:0,peak:0,ops:0,direct:0,errors:0,failed:0,exits:0,chars:0,
-    pending:new Map(),reports:0,reminders:0,pace:0,paths:0,repeats:0,plans:0,logs:0,todoChecks:0,syntax:0}
+    pending:new Map(),reports:0,reminders:0,pace:0,paths:0,repeats:0,plans:0,todoChecks:0,syntax:0}
 }
 
 function begin(turn, now, meter, flow) {
   return {turn,meter,step:0,mark:now,paths:flow ? pathHints() : null,
-    searches:0,logHits:0,large:false,problem:false,noted:new Set()}
+    searches:0,large:false,problem:false,noted:new Set()}
 }
 
 function progressHint(state, now) {
@@ -50,50 +50,18 @@ const customPace = /每(?:一?步|.{1,10}(?:秒|分钟|次|步)).{0,8}(?:汇报|
 const silent = /静默|(?:不用|不要|无需|别|不必).{0,8}(?:汇报|播报|报告进度)|只(?:要|给|输出|返回|回复)(?:最终|结果|答案|[ ]?json)|\b(?:silently|no progress (?:updates|reports)|only (?:return|output) (?:the final|json))\b/i
 const feasibility = /(?:我)?(?:要是|如果|假如)(?:我)?想.{0,100}(?:可以|可行|能行|行[吗么不])|(?:只|先)(?:问问|分析|讨论|评估|看看可行性)|(?:可行性如何|是否可行|能否实现|is (?:it|this|that) (?:possible|feasible))/i
 
-const logSource = /日志|抓包|\.(?:log|jsonl|ndjson)\b|\b(?:logs?|jsonl|ndjson)\b/i
-const nativeOnly = /(?:不用|不要|别用|禁用|关闭).{0,8}(?:工具|扩展|ops_|flowkit)|(?:仅|只)用原生|\b(?:no tools|native only)\b/i
-const textOf = message => Array.isArray(message.content)
-  ? message.content.filter(p=>p?.type==='text').map(p=>p.text).join('\n') : ''
-
-// One read-only declaration, chosen from explicit user text before the SDK freezes.
-export function requestedReader(message) {
-  const text=textOf(message)
-  if (feasibility.test(text) || nativeOnly.test(text)) return
-  if (logSource.test(text) && /筛选|过滤|关联|查询|统计|定位|检索|搜索|查找|提取|汇总|分析|\b(?:filter|correlate|search|extract|count|analy[sz]e)\b/i.test(text)) {
-    return /纯文本|正则|堆栈|ops_grep|\b(?:regex|plain text|stack trace)\b/i.test(text) ? 'grep' : 'logs'
-  }
-  if (!/读取|审阅|查看|通读|检查|对比|比较|核对|提取|汇总|总结|分析|读一下|看看|\b(?:read|review|compare|extract|inspect|summari[sz]e|analy[sz]e)\b/i.test(text)) return
-  if (/\bpdf\b/i.test(text)) return 'read_pdf'
-  if (/\bdocx\b/i.test(text)) return 'read_docx'
-  if (/\b(?:csv|tsv)\b/i.test(text)) return 'read_table'
-  if (!logSource.test(text) && /批量读|批量读取|(?:多个|多份|这些|[两二三四五六七八九十\d]+[份个])(?:文本|文件|源码|配置)|\b(?:multiple|several|these|\d+) (?:text )?files\b/i.test(text)) return 'read_files'
-}
-
 // Classify only explicit user instructions. Never infer a plan from tool output.
 function opening(state, text, caps) {
   if (feasibility.test(text)) return '核对请求范围。若只是询问可行性，给出结论、依据与限制即可。只有用户明确要求执行时才改动。'
-  if (state.muted) return
-  const hints=[]
-  const logs=logSource.test(text)
+  if (state.muted || !caps.todo || state.todo || state.noted.has('plan')) return
   const multi=/多(?:个|项|处|模块|阶段|文件)|跨(?:文件|项目|模块)|所有|逐[项个条]|\bmulti(?:ple|[- ]stage|[- ]file)\b/i.test(text)
   const fix=/修复|修好|修正|修掉|改动|重构|实现|部署|迁移|\b(?:fix|implement|refactor|migrate|deploy)\b/i.test(text)
-  const verify=/回归|验收|验证|测试|复现|回放|发布|\b(?:test\w*|verify|reproduce|release)\b/i.test(text)
   const noPlan=/(?:不要|不用|无需|别|不必).{0,10}(?:计划|清单|todo)|只读|(?:不|别)(?:要)?改动|\b(?:no|skip|without) (?:a )?(?:todo|plan|checklist)/i
-  if (caps.todo && !state.todo && !state.noted.has('plan') &&
-      fix && (multi || verify && logs) && !noPlan.test(text)) {
-    hints.push('多阶段执行时，将 todo_write 和首批检查放在同一步。按验收目标合并清单，已有清单沿用。')
+  if (fix && multi && !noPlan.test(text)) {
     state.noted.add('plan')
     state.meter.plans++
+    return '多阶段执行时，将 todo_write 和首批检查放在同一步，按验收目标合并清单。'
   }
-  if (logs && !nativeOnly.test(text) && !state.noted.has('log')) {
-    const route=caps.logReader==='ops_logs'?'结构化日志先用 ops_logs({path}) 查键名，已知键时直接加 where、fields，避免从头通读。':
-      caps.logReader==='ops_grep'?'普通文本用 ops_grep 的 pattern，结构化字段筛选才加 logFormat、where 和 fields。':
-      caps.logTool?'如需额外工具，用 ops_load_sdk 选择 ops_status 的 available 中列出的接口。':''
-    hints.push(route+'按全部条件关联日志，保留原行号、计数、遗漏和解析失败，勿回传整份日志。')
-    state.noted.add('log')
-    state.meter.logs++
-  }
-  return hints.join('\n')
 }
 
 // Classify only the host's first diagnostic, never source lines or user logs.
@@ -153,15 +121,11 @@ export function monitor(ctx, config, disabled, stats, budget) {
     const badPath = state?.paths?.observe(exec,result)
     const root = exec.rootCallId ?? exec.callId
     const value = result?.value
-    if (exec.name?.startsWith('ops_') && !['ops_load_sdk','ops_status'].includes(exec.name)) m.ops++
-    const failed = exec.name?.startsWith('ops_') && ['rejected','conflict','error','unknown'].includes(value?.status)
+    const extension = exec.name?.startsWith('ops_')
+    if (extension && exec.name!=='ops_load_sdk' && exec.name!=='ops_status') m.ops++
+    const failed = extension && ['rejected','conflict','error','unknown'].includes(value?.status)
     const badExit = ['pwsh','bash','ops_bash'].includes(exec.name) && value?.kind==='foreground' &&
       (value.timedOut || value.aborted || (Number.isInteger(value.exitCode) && value.exitCode!==0))
-    if (flow && state && (exec.name==='ops_logs' || exec.name==='ops_grep') && !result?.isError) {
-      const data=value?.data
-      if (data?.logHint==='empty-fields' || data?.logHint==='wide-query') state.logRetry=true
-      else if (value?.status==='completed' && data?.invalidRows===0 && data.items?.[0]?.fields) state.logHits++
-    }
     if (result?.isError) m.errors++
     else if (failed) m.failed++
     else if (badExit) m.exits++
@@ -200,7 +164,7 @@ export function monitor(ctx, config, disabled, stats, budget) {
     state.sourceCalls?.clear()
     const input=messages.findLast(m=>m?.source?.kind==='user')
     if (input) {
-      const text=textOf(input)
+      const text=Array.isArray(input.content) ? input.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : ''
       state.sameSyntax=false
       state.lastSyntax=undefined
       state.muted=silent.test(text) || customPace.test(text)
@@ -215,7 +179,6 @@ export function monitor(ctx, config, disabled, stats, budget) {
     if (!state.step || state.step!==step-1) return
     const path=state.paths?.take()
     if (path) state.meter.paths++
-    const broad=state.paths?.takeBroad()
     const repeat=state.paths?.takeRepeat()
     if (repeat) state.meter.repeats++
     const hints=[progress && progressHint(state,now),path,repeat,caps.todo && todoHint(state,now)].filter(Boolean)
@@ -225,22 +188,15 @@ export function monitor(ctx, config, disabled, stats, budget) {
         state.noted.add(key)
       }
     }
-    if (caps.logReader && !state.muted) {
-      once('log-filter',state.logRetry,'按 data.nextAction 核对 data.keys 或加 where 缩小范围，避免分段读全文。')
-      once('log-reuse',!state.logRetry && state.logHits>1,'复用已筛出的字段和行号做关联，仅按缺项、嵌套值或核验需要定点补读。')
-    }
     once('search',!path && state.searches>=5,'刚才搜索密集。能合并的同范围关键词用一次正则，独立只读请求限量并行。')
-    if (broad && !repeat && !state.muted) {
-      const route=caps.logReader==='ops_logs'?'结构化日志用 ops_logs 按条件筛选。':''
-      hints.push('大段读取仅展示部分内容。复用已有结果，按行号只补缺口，避免从头重读。'+route)
-    } else once('large',state.large && !repeat && !state.logRetry,'上一步回传过大。在程序内先筛选去重，保留原行号、计数、遗漏和错误。')
+    once('large',state.large && !repeat,'上一步回传过大。在程序内筛选去重，保留原行号、计数、遗漏和错误。')
     if (state.sameSyntax && !state.noted.has('syntax')) {
       once('syntax',true,'连续出现同类语法错误。先检查两版共有的表达式、引号和保留字，解构字段用别名。缩小到最小片段验证后再继续，勿重放已生效的写入。')
       state.meter.syntax++
     }
     once('check',!path && !state.sameSyntax && state.problem,'发现失败或非零退出。核对原因及已生效的改动，修正后针对性复查，按实际验证的版本与范围汇报。')
-    state.searches=state.logHits=0
-    state.large=state.problem=state.sameSyntax=state.logRetry=false
+    state.searches=0
+    state.large=state.problem=state.sameSyntax=false
     if (hints.length) return snapshot(hints.join('\n'))
   }
   return {meters,prepare,reset(agent){meters.delete(agent);live.delete(agent.session)}}
