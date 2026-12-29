@@ -1,6 +1,6 @@
 {
   "name": "dsh-flowkit",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "description": "DSH FlowKit 提供整轮编辑、重抽、对话和文件回退，并为 TypeScript PTC 会话精简工具提示词，提供按需工具、持久 Bash 与实时进度。",
   "author": "NLKASHEI",
   "license": "MIT",

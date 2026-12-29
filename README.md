@@ -19,13 +19,13 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.1.1](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.1.1)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.1.2](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.1.2)。
 
 ~~~text
-github:NLKASHEI/dsh-flowkit#v3.1.1
+github:NLKASHEI/dsh-flowkit#v3.1.2
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.1.1`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.1.1/dsh-flowkit-3.1.1.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.1.2`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.1.2/dsh-flowkit-3.1.2.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/flowkit bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -34,14 +34,14 @@ github:NLKASHEI/dsh-flowkit#v3.1.1
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `flowkit-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.1.1
+dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.1.2
 ~~~
 
 ## 日常使用
 
 ### 对话操作（3.1.1）
 
-在 DSH 桌面版已结束的轮次下方选择操作。确认后会打开新分支，原对话留在侧栏。首轮从原工作区新建会话。分支使用宿主的模型设置，可能与原回复使用的模型不同。
+在 DSH 桌面版将鼠标移到已结束的回复下方。复制按钮旁的四个图标依次为重抽、编辑、回退和删除，悬停或用键盘聚焦即可查看说明。没有正文的轮次在底部单独显示操作。确认后会打开新分支，原对话留在侧栏。首轮从原工作区新建会话。分支使用宿主的模型设置，可能与原回复使用的模型不同。
 
 | 操作 | 确认后的变化 |
 | --- | --- |

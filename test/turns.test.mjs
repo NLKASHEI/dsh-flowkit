@@ -56,6 +56,33 @@ function fixture() {
   return { api, source, state, queue, child, calls, storage, reload: () => plugin.createHistory(ctx) }
 }
 
+test('inline icons target the closing message, with one fallback row for turns without a final reply', () => {
+  const slots = new Map()
+  const ctx = {
+    inject: (_, run) => run(ctx),
+    slots: { inject: (_, run) => run(), register: ({ name }, component) => slots.set(name, component) }
+  }
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: () => [null, () => {}]
+  }
+  const loader = { load: m => m.factory(id => id === 'react' ? react : {}).apply(ctx) }
+  runInNewContext(script, { window: { __ModuleLoader__: loader } })
+  const inline = slots.get('conversation.chat.assistant-actions')
+  const tail = slots.get('conversation.chat.turnTail')
+  const turns = new Map([1, 2, 3].map(turn => [turn, {
+    turn, status: 'closed', data: new Map([['turn-tail', { closing: turn === 3 ? null : { finalNode: { messageId: 'm' + turn } } }]])
+  }]))
+  const props = { useChat: select => select({ timeline: { turns } }), useSession: select => select({}), useAccess: () => true }
+  const view = inline({ ...props, messageId: 'm2' })
+  assert.equal(view.props.turn, turns.get(2))
+  assert.equal(tail(view.props), null)
+  assert.equal(tail({ ...props, turn: turns.get(3) }).props.turn, turns.get(3))
+  const buttons = view.type(view.props).children.filter(child => child?.type === 'button')
+  assert.deepEqual(buttons.map(b => b.props['aria-label']), ['重抽回复', '编辑并重发', '回退对话和文件', '从这轮删除对话'])
+  assert(buttons.every(b => b.children.length === 1 && b.children[0].type === 'svg'))
+})
+
 test('edit only the selected user message and send once after a complete prior turn', async () => {
   const { api, calls, reload, storage } = fixture()
   const preview = await api.preview('a', 2, 'edit')

@@ -132,6 +132,7 @@ if (process.env.DSH_TEST_APP && (process.versions.electron || /[\\/]app$/.test(p
   plugin.apply(ui)
   const dock = slots.get('conversation.input.dock')
   assert.equal(typeof slots.get('conversation.chat.turnTail'), 'function')
+  assert.equal(typeof slots.get('conversation.chat.assistant-actions'), 'function')
 
   const ctx = new Context()
   try {

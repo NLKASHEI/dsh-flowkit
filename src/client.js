@@ -160,6 +160,49 @@ window.__ModuleLoader__.load({
       const { useState, useRef, useEffect } = require('react')
       const history = createHistory(ctx)
       const titles = { roll: '重抽回复', edit: '编辑并重发', restore: '回退对话和文件', remove: '从这轮删除对话' }
+      let ui = {}
+      try { ui = require('@deepseek-ai/dsh-client-ui-primitives') } catch { /* Standalone client without host artwork. */ }
+      const icons = {
+        roll: [ui.IconRefreshOutlineRegular, 'M20 4v6h-6M4 20v-6h6M4.5 9a8 8 0 0 1 13.6-2.2L20 10M4 14l1.9 3.2A8 8 0 0 0 19.5 15'],
+        edit: [ui.IconEditOutlineRegular, 'm4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4'],
+        restore: [null, 'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3'],
+        remove: [ui.IconTrashOutlineRegular, 'M3 6h18M9 6V3h6v3M5 6l1 13q0 2 2 2h8q2 0 2-2l1-13M10 10v7m4-7v7'],
+        prev: [ui.IconChevronLeftOutlineRegular, 'm15 5-7 7 7 7'],
+        next: [ui.IconChevronRightOutlineRegular, 'm9 5 7 7-7 7']
+      }
+      ctx.effect?.(() => {
+        const style = document.createElement('style')
+        style.textContent = `
+          .flowkit-turn {display:inline-flex;align-items:center;gap:8px;color:var(--dsw-alias-label-tertiary, currentColor)}
+          .flowkit-turn > button {display:inline-grid;place-items:center;box-sizing:border-box;
+            width:calc(28px + var(--dsh-content-font-delta,0px));aspect-ratio:1;flex:none;cursor:pointer;
+            color:inherit;background:transparent;border:0;padding:0;border-radius:var(--dsw-radius-sm,6px)}
+          .flowkit-turn > button svg {width:calc(17px + var(--dsh-content-font-delta,0px));height:calc(17px + var(--dsh-content-font-delta,0px))}
+          .flowkit-turn > button:disabled {cursor:default;opacity:.4}
+          .flowkit-turn > button:enabled:is(:hover,:focus-visible) {
+            background:var(--dsw-alias-interactive-bg-hover,#8882);color:var(--dsw-alias-label-secondary,currentColor)}
+          .flowkit-turn > button[data-flowkit=remove]:enabled:is(:hover,:focus-visible) {color:var(--dsw-alias-label-error,#db514b)}
+          .flowkit-turn > button:focus-visible {outline:2px solid currentColor;outline-offset:1px}
+          .flowkit-counter {margin:0 -4px;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+          .flowkit-turn > button:is([data-flowkit=prev],[data-flowkit=next]) {width:22px}
+          .flowkit-turn > button:is([data-flowkit=prev],[data-flowkit=next]) svg {width:14px;height:14px}
+          @container (max-width:420px) {
+            .flowkit-turn {gap:0}
+            .flowkit-counter {margin:0}
+            .flowkit-turn > button {width:24px}
+          }`
+        document.head.appendChild(style)
+        return () => style.remove()
+      })
+      function iconButton(key, label, onClick, disabled) {
+        const [Icon, path] = icons[key]
+        const icon = Icon ? h(Icon, { size: 17 }) : h('svg', { viewBox: '0 0 24 24', width: 17, height: 17,
+          fill: 'none', stroke: 'currentColor', strokeWidth: 1.65, strokeLinecap: 'round',
+          strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: path }))
+        const control = h('button', { key, type: 'button', 'data-flowkit': key, 'aria-label': label,
+          title: ui.Tooltip ? undefined : label, disabled, onClick }, icon)
+        return ui.Tooltip ? h(ui.Tooltip, { key, label, side: 'bottom' }, control) : control
+      }
       const body = { color: 'var(--dsw-alias-label-primary, CanvasText)', fontSize: 14, lineHeight: 1.6 }
       const muted = { color: 'var(--dsw-alias-label-secondary, currentColor)', fontSize: 13, lineHeight: 1.6 }
       const button = (label, onClick, disabled, title = label, primary = false) =>
@@ -229,20 +272,43 @@ window.__ModuleLoader__.load({
         if (hidden || !canFork || turn.status !== 'closed') return null
         const n = turn.turn, ids = history.group(sessionId, n)?.ids ?? []
         const i = ids.indexOf(sessionId)
-        const nav = (label, index, title) => button(label, () => ctx.uiWorkspace.openSession(ids[index]),
-          disabled || !ids[index], title + '，仅切换对话')
-        return h('div', { style: { ...muted, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center' },
+        const nav = (key, index, title) => iconButton(key, title + '，仅切换对话',
+          () => ctx.uiWorkspace.openSession(ids[index]), disabled || !ids[index])
+        return h('div', { className: 'flowkit-turn', role: 'group', 'aria-label': '本轮操作',
           onClick: e => e.stopPropagation() },
-          ids.length > 1 && nav('‹', i - 1, '上一条候选'),
-          ids.length > 1 && h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, (i + 1) + ' / ' + ids.length),
-          ids.length > 1 && nav('›', i + 1, '下一条候选'),
-          ...Object.entries({ roll: '重抽', edit: '编辑', restore: '回退', remove: '删除' }).map(([key, label]) =>
-            h('span', { key }, button(label, () => setAction(key),
-              disabled || (!canSend && ['roll', 'edit'].includes(key)), titles[key]))),
+          ids.length > 1 && nav('prev', i - 1, '上一条候选'),
+          ids.length > 1 && h('span', { className: 'flowkit-counter' }, (i + 1) + ' / ' + ids.length),
+          ids.length > 1 && nav('next', i + 1, '下一条候选'),
+          ...Object.entries(titles).map(([key, title]) => iconButton(key, title, () => setAction(key),
+            disabled || (!canSend && (key === 'roll' || key === 'edit')))),
           action && h(Dialog, { key: sessionId + n, sessionId, turn: n, action, disabled, close: () => setAction(null) }))
       }
-      const name = 'conversation.chat.turnTail'
-      ctx.slots.inject(name, () => ctx.slots.register({ name, id: 'dsh-flowkit.history', order: 10 }, Actions))
+      // Share the native copy/branch row. Build the reverse lookup only once
+      // for all visible messages in the same chat snapshot.
+      const closingId = turn => turn.data?.get('turn-tail')?.closing?.finalNode?.messageId
+      const indexes = new WeakMap()
+      function InlineActions({ useChat, messageId, ...props }) {
+        const turn = useChat(snapshot => {
+          const turns = snapshot.timeline.turns
+          if (!indexes.has(turns)) {
+            const byId = new Map()
+            for (const t of turns.values()) {
+              const id = closingId(t)
+              if (id != null) byId.set(id, t)
+            }
+            indexes.set(turns, byId)
+          }
+          return indexes.get(turns).get(messageId)
+        })
+        return turn ? h(Actions, { ...props, turn }) : null
+      }
+      function TailActions(props) {
+        return closingId(props.turn) == null ? h(Actions, props) : null
+      }
+      for (const [slot, component] of [['assistant-actions', InlineActions], ['turnTail', TailActions]]) {
+        const name = 'conversation.chat.' + slot
+        ctx.slots.inject(name, () => ctx.slots.register({ name, id: 'dsh-flowkit.' + slot, order: 10 }, component))
+      }
     }
 
     return {
