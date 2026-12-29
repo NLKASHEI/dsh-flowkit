@@ -1,6 +1,7 @@
 import { monitor, progressText, scopeText } from './session.mjs'
 import { mountBudget } from './budget.mjs'
 import { mountProgress } from './client-state.mjs'
+import { mountHistory } from './history.mjs'
 import manifest from '../package.json' with {type:'json'}
 import { writeFileSync } from 'node:fs'
 import { mountTools } from './tools.mjs'
@@ -39,7 +40,8 @@ export function clarifyNotice(message) {
 function rootConversation(original, context) {
   const header = context?.agent?.session?.header
   if (!context?.agent || header?.delegationDepth > 0 || context.agent.parent ||
-      header?.outputSchema || context.outputSchema || header?.isSeeded === true) return false
+      header?.outputSchema || context.outputSchema ||
+      (header?.isSeeded && !context.agent.session.inheritedEventCount)) return false
   return !original.sections.some(s => s.complete || s.name === sectionName || s.name === 'prompt-lean:scope' ||
     s.name === 'tool:structured_output' || s.name === 'tool:report' ||
     s.name?.startsWith('subagent:') || s.name?.startsWith('progress-updates:'))
@@ -102,6 +104,7 @@ export function apply(ctx, config = {}) {
   const budget=mountBudget(ctx,config,{has:agent=>disabled.has(agent)||!stats.get(agent)?.root})
   const tracker=monitor(ctx,config,disabled,stats,budget)
   mountProgress(ctx,config)
+  mountHistory(ctx,config)
   const api=mountTools(ctx,disabled,config)
   const flow=config.flow!==false
   let lastInput, lastResult

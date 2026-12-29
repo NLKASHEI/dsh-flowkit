@@ -5,8 +5,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
 const idle = () => ({ turn: null, pending: [], returned: 0, errors: 0, batches: 0, batchErrors: 0 })
-export function initialProgress(header) {
-  if (header?.isSeeded || header?.delegationDepth > 0) return null
+export function initialProgress(header, inheritedEventCount = 0) {
+  if ((header?.isSeeded && !inheritedEventCount) || header?.delegationDepth > 0 || header?.origin === 'subagent') return null
   return { ...idle(), enabled: true, toggle: null }
 }
 
@@ -86,7 +86,7 @@ export function mountProgress(ctx, config = {}) {
       }).nullable()
       const viewSchema = z.object({ ...counts, active: count, kind: z.union([kind, z.literal('idle')]) }).nullable()
       await child.sessionProjections.register({
-        key: 'leanProgress', stateVersion: 1, stateSchema, init: initialProgress, apply: reduceProgress,
+        key: 'leanProgress', stateVersion: 2, stateSchema, init: initialProgress, apply: reduceProgress,
         wire: { viewSchema, view: progressView, summary: false }
       })
     } catch (error) {

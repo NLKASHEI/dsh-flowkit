@@ -17,7 +17,7 @@ const load = id => import(url(id))
 const version = JSON.parse(readFileSync(new URL('../package.json', url('app-boot')), 'utf8')).version
 const archive = process.argv[2] && realpathSync(process.argv[2])
 const original = process.cwd()
-const root = mkdtempSync(join(realpathSync(tmpdir()), 'flowkit-modern-'))
+const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'flowkit-modern-'))
 const work = join(root, 'workspace')
 process.env.DSH_HOME = join(root, 'home')
 process.env.DSH_TELEMETRY_DISABLED = '1'
@@ -67,7 +67,13 @@ try {
     await host.plugin(SessionDataService)
   }, bundle ? undefined : entry)
   ctx.reflect.provide('workingDirectory', { ensure: async () => work })
-  ctx.reflect.provide('sandboxPolicy', { resolve: () => ({ mode: 'read-only', workspaceRoot: work }) })
+  const policy = { mode: 'read-only', workspaceRoot: work }
+  ctx.reflect.provide('sandboxPolicy', { resolve: () => policy })
+  let history
+  ctx.reflect.provide('webServer', {})
+  ctx.reflect.provide('connection', { rpc: { handle(channel, callback) {
+    if (channel === '/flowkit-history') history = callback
+  } } })
   const saved = []
   ctx.reflect.provide('spillStore', { async saveText({ content }) {
     saved.push(content)
@@ -76,7 +82,7 @@ try {
   const tools = ctx.get('tools')
   const agent = { ctx, id: 'offline', session: {
     id: 'offline', readonlyView() { return this }, snapshotEvents: () => [], inheritedEventCount: 0,
-    header: { isSeeded: false, delegationDepth: 0 }, append: () => ({ seq: 1 }),
+    header: { cwd: work, isSeeded: false, delegationDepth: 0 }, append: () => ({ seq: 1 }),
   } }
   // Drive the functions that the host actually offers this program, without evaluating any code.
   let program, seq = 0
@@ -237,6 +243,26 @@ try {
   assert.deepEqual(active(await select()), [])
   await slash('on')
   assert.deepEqual(active(await select()), base)
+  // Real PTC dispatch + local fs + Cordis hooks. Only the UI transport and
+  // agent are stand-ins, and all writes are confined to the test workspace.
+  assert.equal(typeof history, 'function')
+  policy.mode = 'workspace-write'
+  const event = (type, seq) => ctx.emit('session/event', agent.session, { type, seq, data: { turn: 1 } })
+  event('turn/start', 0)
+  await execute(await select(), t => t.write({ file_path: 'sample.txt', content: 'changed' }))
+  event('turn/end', 1)
+  const rpc = async (method, token) => {
+    const reply = await history(method, { sessionId: agent.id, turn: 1, start: 0, end: 1, token },
+      new AbortController().signal, { id: 'offline', principal: { kind: 'owner' }, interactions: 'answer' })
+    assert(reply.ok, reply.error?.message)
+    return reply.value
+  }
+  const plan = await rpc('preview')
+  assert.equal(plan.files[0]?.path, 'sample.txt')
+  assert.equal(readFileSync('sample.txt', 'utf8'), 'changed')
+  await rpc('confirm', plan.token)
+  assert.equal(readFileSync('sample.txt', 'utf8'), 'one\nneedle\nthree\n')
+  console.log('PASS', version, 'native file-tool preview and restore')
   unmount()
   tools.setRoot(new NativeToolRegistry())
   for (const viewer of [agent, undefined]) assert(!tools.getAll(viewer).some(t => t.name.startsWith('ops_')))

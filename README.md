@@ -19,13 +19,13 @@ DeepSeek Harness 的智能体工作流增强插件。在 TypeScript PTC 会话�
 
 ## 安装
 
-在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.1.0](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.1.0)。
+在 DSH NEXT 的 **设置 → 插件 → 安装** 中选择从 GitHub 或包地址安装。复制下面一行即可，版本固定到 [v3.1.1](https://github.com/NLKASHEI/dsh-flowkit/releases/tag/v3.1.1)。
 
 ~~~text
-github:NLKASHEI/dsh-flowkit#v3.1.0
+github:NLKASHEI/dsh-flowkit#v3.1.1
 ~~~
 
-也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.1.0`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.1.0/dsh-flowkit-3.1.0.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
+也可粘贴 Git 仓库地址 `https://github.com/NLKASHEI/dsh-flowkit.git#v3.1.1`。如果 GitHub 拉取失败，下载 [可安装的 .tgz 包](https://github.com/NLKASHEI/dsh-flowkit/releases/download/v3.1.1/dsh-flowkit-3.1.1.tgz)，在安装框输入本地文件的绝对路径。不要选择 GitHub 自动生成的源码 ZIP。包内为可直接运行的 JavaScript，没有安装或编译钩子。
 
 - **安装前**，先停用提供同名 `ops_*` 工具的旧插件。若以前用本项目的 setup 脚本安装，请先在原目录运行 `node scripts/setup.mjs --remove`，再改用插件管理器，避免重复注册。
 - **安装后**，确认插件已启用，新建 PTC 对话，输入 `/flowkit bash`。正常会显示按需接口数量及 Bash 状态。找不到命令时完全退出并重开桌面端。Windows 需要可用的 Git Bash，其他工具不要求 Bash 常驻。
@@ -34,12 +34,32 @@ github:NLKASHEI/dsh-flowkit#v3.1.0
 使用独立 CLI 时，在目标 profile 运行以下命令。示例的 `flowkit-demo` 是独立配置，不会安装进桌面端。详见 [DSH 官方插件打包与安装说明](https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/user/develop/basic/publish.md)。
 
 ~~~sh
-dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.1.0
+dsh plugin --profile flowkit-demo add github:NLKASHEI/dsh-flowkit#v3.1.1
 ~~~
 
 ## 日常使用
 
-### 3.1.0 的默认行为
+### 对话操作（3.1.1）
+
+在 DSH 桌面版已结束的轮次下方选择操作。确认后会打开新分支，原对话留在侧栏。首轮从原工作区新建会话。分支使用宿主的模型设置，可能与原回复使用的模型不同。
+
+| 操作 | 确认后的变化 |
+| --- | --- |
+| 重抽 | 从这轮之前重新发送原文。用 ‹ 和 › 切换候选，切换本身不发请求 |
+| 编辑 | 预填本人这轮的消息，修改后从同一位置重发 |
+| 删除 | 新分支只保留选中轮次之前的对话，磁盘文件保持现状 |
+| 回退 | 先预览选中轮次至今的文件清单、操作及字节数。确认后恢复清单中的文件，再切换到该轮之前 |
+
+重抽和编辑仅支持单条纯文字输入。含附件、多人或追加输入的轮次不会自动重发。重发会产生模型调用，也可能重新执行工具。切换对话或候选不会切换磁盘状态。尚有排队消息或正在执行任务时，请等任务结束。
+
+**文件恢复范围**
+
+- 从启用后开始，记录本地工作区中通过 DSH 文件工具写入、修改和删除的普通文件。只处理清单所列路径。Shell、子代理、远程操作、数据库和其他外部副作用不保证可追踪，也不会被逆向执行。
+- 预览只显示相对路径、操作及大小，2 分钟内单次确认。发现文件被另行修改、跨轮内容不连续、无写入权限、宿主报告了缺少快照的路径，或快照不完整时会阻止回退。多文件写入中途失败时会尝试逆序恢复已处理的文件。
+- 单文件最多 4 MiB，每轮最多 256 个文件。跨会话共保留最近 200 轮、最多 64 MiB 的内存快照。释放会话、重启或超出保留上限后，旧轮次不能回退文件。跳过链接和工作区外路径。已删除文件的父目录需存在，恢复的是文件内容，不含原权限和时间戳。
+- 浏览器本地只保存候选的会话标识和轮次，最多 100 组、每组 50 条。快照和确认凭据不写入聊天记录，不暴露给模型工具。
+
+### 工具的默认行为
 
 - 恢复 3.0.6 的按需加载方式。提到日志、文档或多文件任务时，默认工具集保持不变。模型可直接使用宿主工具，也可通过 `ops_load_sdk` 选择扩展。选择在下一步生效，跨轮保留，使用 `/flowkit reset` 清空。
 - 旧脚本如果依赖 3.0.7–3.0.9 的自动选择，请在调用前显式加载所需接口。比如先调用 `ops_load_sdk({tools:['logs']})`，下一步再调用 `ops_logs`。字段诊断留在结果中，插件不再为日志筛选和预览重读追加专门的提示。

@@ -1,7 +1,7 @@
 {
   "name": "dsh-flowkit",
-  "version": "3.1.0",
-  "description": "DSH FlowKit 为 DeepSeek Harness 的 TypeScript PTC 会话精简工具提示词，按需加载工具，提供持久 Bash、实时进度与结果验证提醒。",
+  "version": "3.1.1",
+  "description": "DSH FlowKit 提供整轮编辑、重抽、对话和文件回退，并为 TypeScript PTC 会话精简工具提示词，提供按需工具、持久 Bash 与实时进度。",
   "author": "NLKASHEI",
   "license": "MIT",
   "homepage": "https://github.com/NLKASHEI/dsh-flowkit#readme",

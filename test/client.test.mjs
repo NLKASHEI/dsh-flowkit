@@ -95,9 +95,9 @@ test('native input dock only renders counters for an active primary session', ()
   assert.doesNotMatch(result, /PRIVATE/)
 })
 
-// Optional offline integration check. Run this file through Desktop with
-// ELECTRON_RUN_AS_NODE=1 and DSH_TEST_APP pointing to its app.asar.
-if (process.env.DSH_TEST_APP && process.versions.electron) test('desktop registry to client module', async () => {
+// Run in plain Node with an unpacked desktop app, or in Electron's Node
+// mode with DSH_TEST_APP pointing to its app.asar.
+if (process.env.DSH_TEST_APP && (process.versions.electron || /[\\/]app$/.test(process.env.DSH_TEST_APP))) test('desktop registry to client module', async () => {
   const { createRequire } = await import('node:module')
   const { pathToFileURL } = await import('node:url')
   const { join } = await import('node:path')
@@ -124,8 +124,14 @@ if (process.env.DSH_TEST_APP && process.versions.electron) test('desktop registr
     loadBundle: async () => { script(new URL('../' + manifest.exports['./client'], import.meta.url)) }
   })
   const plugin = await runtime.import(id)
-  let dock
-  plugin.apply({ slots: { inject: (name, fn) => fn(), register: (options, fn) => { dock = fn } } })
+  const slots = new Map()
+  const ui = {
+    slots: { inject: (name, fn) => fn(), register: (options, fn) => slots.set(options.name, fn) },
+    inject: (deps, fn) => fn(ui), sessions: {}, uiWorkspace: {}, connection: {}
+  }
+  plugin.apply(ui)
+  const dock = slots.get('conversation.input.dock')
+  assert.equal(typeof slots.get('conversation.chat.turnTail'), 'function')
 
   const ctx = new Context()
   try {

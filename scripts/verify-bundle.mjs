@@ -1,5 +1,5 @@
-// Run under the desktop Electron binary with ELECTRON_RUN_AS_NODE=1 and
-// --expose-internals. Pass app.asar and an isolated <home>/profiles/<name>
+// Run Node on an unpacked app or use Electron in Node mode for app.asar.
+// Pass --expose-internals and an isolated <home>/profiles/<name>
 // containing the installed package. No account, model, or user overlays.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,8 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 const [app, path] = process.argv.slice(2)
-assert(app && path && isAbsolute(app) && isAbsolute(path) && basename(app) === 'app.asar',
-  'Usage: verify-bundle.mjs <absolute app.asar> <absolute temporary profile directory>')
+assert(app && path && isAbsolute(app) && isAbsolute(path) && ['app', 'app.asar'].includes(basename(app)),
+  'Usage: verify-bundle.mjs <absolute app or app.asar> <absolute temporary profile directory>')
 const dir = realpathSync(path)
 const home = dirname(dirname(dir))
 const pkg = 'dsh-flowkit'
